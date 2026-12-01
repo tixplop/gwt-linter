@@ -3,7 +3,7 @@
 
 use super::parcourir;
 use super::portee::{Portee, Resolution};
-use super::types::aplatir;
+use super::receveurs::{nb_arguments, receveur};
 use crate::declarations::lire_import;
 use crate::index::{Origine, Recherche, Type};
 use crate::projet::ContexteFichier;
@@ -34,20 +34,6 @@ impl Etat<'_> {
             .push(self.ctx.diagnostic(octet, regle, message));
     }
 
-    /// Type client désigné par un qualificatif `A`, `a.b.C` ou `C.Imbrique`, avec son écriture.
-    fn type_de<'a>(&self, p: &Portee<'a>, objet: Node) -> Option<(String, &'a Type)> {
-        let segments = aplatir(objet, self.ctx.texte)?;
-        let tete = segments[0];
-        if p.variables.contains(tete) || p.champ_herite(tete) {
-            return None;
-        }
-        let ecrit = segments.join(".");
-        match p.resoudre(&ecrit) {
-            Resolution::Type(t) if t.client => Some((ecrit, t)),
-            _ => None,
-        }
-    }
-
     fn appel(&mut self, p: &Portee, n: Node) {
         let (Some(objet), Some(nom), Some(args)) = (
             n.child_by_field_name("object"),
@@ -56,14 +42,11 @@ impl Etat<'_> {
         ) else {
             return;
         };
-        let Some((ecrit, t)) = self.type_de(p, objet) else {
+        let Some((ecrit, t)) = receveur(p, self.ctx.texte, objet) else {
             return;
         };
         let nom = nom.utf8_text(self.ctx.texte.as_bytes()).unwrap_or("");
-        let nb = args
-            .named_children(&mut args.walk())
-            .filter(|c| !c.is_extra())
-            .count();
+        let nb = nb_arguments(args);
         let index = p.index;
         if index.chercher_methode(&t.nom, nom, None) == Recherche::Absent {
             self.signaler(
@@ -93,7 +76,7 @@ impl Etat<'_> {
         if champ.kind() != "identifier" {
             return;
         }
-        let Some((ecrit, t)) = self.type_de(p, objet) else {
+        let Some((ecrit, t)) = receveur(p, self.ctx.texte, objet) else {
             return;
         };
         let nom = champ.utf8_text(self.ctx.texte.as_bytes()).unwrap_or("");
@@ -155,14 +138,17 @@ pub fn verifier(ctx: &ContexteFichier) -> Vec<Diagnostic> {
 
 #[cfg(test)]
 #[allow(non_snake_case)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::index::Index;
     use crate::sources::{Contenu, Fichier};
     use crate::verif::types::tests::mini;
 
     /// Vérifie `texte` (paquet `com.acme.client`) avec le mini fork plus `autres` fichiers du projet.
-    fn verifier_texte(texte: &str, autres: &[(&str, &str)]) -> Vec<(usize, Regle, String)> {
+    pub(in crate::verif) fn verifier_texte(
+        texte: &str,
+        autres: &[(&str, &str)],
+    ) -> Vec<(usize, Regle, String)> {
         let contenu = Contenu {
             fichiers: autres
                 .iter()
@@ -178,7 +164,8 @@ mod tests {
             illisibles: vec![],
         };
         let mut index = mini();
-        index.fusionner(Index::construire(&contenu, Origine::Projet).unwrap());
+        let projet = Index::construire_complet(&contenu, Origine::Projet, &index).unwrap();
+        index.fusionner(projet.index);
         let texte = format!("package com.acme.client;\n{texte}");
         crate::verif::types::tests::verifier_dans(verifier, index, &texte)
             .into_iter()

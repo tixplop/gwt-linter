@@ -8,12 +8,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+/// Format courant de l'index mis en cache.
+const FORMAT: u32 = 2;
+
 /// (chemin relatif, taille, date de modification en nanosecondes) d'un fichier.
 type Empreinte = Vec<(String, u64, u64)>;
 
 #[derive(Serialize, Deserialize)]
 struct Entree {
     version: String,
+    /// Format de l'index : à incrémenter à chaque changement de sa structure ou de sa construction.
+    format: u32,
     empreinte: Empreinte,
     index: Index,
 }
@@ -102,6 +107,7 @@ pub fn charger(
     let version = env!("CARGO_PKG_VERSION");
     if let Some(e) = lire_entree(&fichier)
         && e.version == version
+        && e.format == FORMAT
         && e.empreinte == empreinte
     {
         if verbose {
@@ -119,6 +125,7 @@ pub fn charger(
     }
     let entree = Entree {
         version: version.to_string(),
+        format: FORMAT,
         empreinte,
         index,
     };
@@ -186,6 +193,7 @@ mod tests {
 
         let autre = Entree {
             version: "0.0.0-autre".into(),
+            format: FORMAT,
             empreinte: e.empreinte,
             index: Index::default(),
         };

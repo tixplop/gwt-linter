@@ -112,7 +112,7 @@ fn relatif_au_projet(projet: &Path, fichier: &Path) -> Option<String> {
 /// le rapport se limite à ces fichiers.
 pub fn analyser(projet: &Path, reference: Index, fichiers: &[PathBuf]) -> Result<Rapport, String> {
     let contenu: Contenu = sources::lire(projet)?;
-    let construit = Index::construire_complet(&contenu, Origine::Projet)?;
+    let construit = Index::construire_complet(&contenu, Origine::Projet, &reference)?;
     let mut index = reference;
     let modules_connus: HashSet<String> = index
         .modules

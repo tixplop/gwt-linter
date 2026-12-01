@@ -225,6 +225,11 @@ impl Contexte<'_> {
         }
     }
 
+    /// `n` s'écrit comme une variable de type (`E`), dont l'effacement ne dit pas le vrai type.
+    fn est_variable(&self, n: Node, tvars: &HashMap<String, String>) -> bool {
+        n.kind() == "type_identifier" && tvars.contains_key(self.texte(n))
+    }
+
     /// Ajoute les `[]` du champ `dimensions` de `n` ; un type inconnu reste inconnu.
     fn avec_dimensions(&self, base: String, n: Node) -> String {
         let dims = n
@@ -347,6 +352,7 @@ impl Contexte<'_> {
                         varargs: false,
                         parametres: Vec::new(),
                         retour,
+                        retour_variable: false,
                     });
                 }
                 "constructor_declaration" => {
@@ -358,6 +364,7 @@ impl Contexte<'_> {
                 "enum_constant" => t.champs.push(Champ {
                     nom: self.nom_de(m),
                     type_champ: nom.clone(),
+                    variable: false,
                 }),
                 k if self::genre(k).is_some() => {
                     imbriques.push(qualifier(&nom, &self.nom_de(m)));
@@ -379,9 +386,9 @@ impl Contexte<'_> {
         tvars: &HashMap<String, String>,
         sortie: &mut Vec<Champ>,
     ) {
-        let base = m
-            .child_by_field_name("type")
-            .map_or(INCONNU.to_string(), |r| self.type_efface(r, portee, tvars));
+        let type_ecrit = m.child_by_field_name("type");
+        let base = type_ecrit.map_or(INCONNU.to_string(), |r| self.type_efface(r, portee, tvars));
+        let variable = type_ecrit.is_some_and(|r| self.est_variable(r, tvars));
         let mut cur = m.walk();
         for d in m
             .named_children(&mut cur)
@@ -390,13 +397,16 @@ impl Contexte<'_> {
             sortie.push(Champ {
                 nom: self.nom_de(d),
                 type_champ: self.avec_dimensions(base.clone(), d),
+                variable,
             });
         }
     }
 
     fn methode(&self, m: Node, portee: &[String], heritees: &HashMap<String, String>) -> Methode {
         let (_, tvars) = self.variables(m, portee, heritees);
-        let retour = match m.child_by_field_name("type") {
+        let type_retour = m.child_by_field_name("type");
+        let retour_variable = type_retour.is_some_and(|r| self.est_variable(r, &tvars));
+        let retour = match type_retour {
             Some(r) => {
                 let base = self.type_efface(r, portee, &tvars);
                 self.avec_dimensions(base, m)
@@ -440,6 +450,7 @@ impl Contexte<'_> {
             varargs,
             parametres,
             retour,
+            retour_variable,
         }
     }
 }

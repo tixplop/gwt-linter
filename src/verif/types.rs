@@ -185,7 +185,8 @@ pub(super) mod tests {
             ],
             illisibles: vec![],
         };
-        index.fusionner(Index::construire(&contenu, Origine::Projet).unwrap());
+        let projet = Index::construire_complet(&contenu, Origine::Projet, &index).unwrap();
+        index.fusionner(projet.index);
         let mut parser = Parser::new();
         parser
             .set_language(&tree_sitter_java::LANGUAGE.into())

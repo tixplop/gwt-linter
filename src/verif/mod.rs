@@ -3,6 +3,7 @@
 
 pub mod membres;
 pub mod portee;
+pub mod receveurs;
 pub mod types;
 
 use crate::declarations::qualifier;
@@ -27,6 +28,18 @@ pub(crate) fn est_type(kind: &str) -> bool {
             | "record_declaration"
             | "annotation_type_declaration"
     )
+}
+
+/// Corps d'un type déclaré (class, interface, enum, record, annotation).
+pub(crate) fn corps_nomme(n: Node) -> bool {
+    n.kind().ends_with("_body") && n.parent().is_some_and(|p| est_type(p.kind()))
+}
+
+/// Corps d'une classe anonyme (`new T() { … }`).
+pub(crate) fn corps_anonyme(n: Node) -> bool {
+    n.kind() == "class_body"
+        && n.parent()
+            .is_some_and(|p| p.kind() == "object_creation_expression")
 }
 
 fn a_gwt_incompatible(n: Node, src: &str) -> bool {
@@ -103,10 +116,8 @@ fn marcher<'a>(
     let pousse = nouvelles.len();
     portee.variables_type.extend(nouvelles);
     // Le type englobant n'est en vigueur que dans son corps : ses parents s'y résolvent de dehors.
-    let corps = n.kind().ends_with("_body") && n.parent().is_some_and(|p| est_type(p.kind()));
-    let anonyme = n.kind() == "class_body"
-        && n.parent()
-            .is_some_and(|p| p.kind() == "object_creation_expression");
+    let corps = corps_nomme(n);
+    let anonyme = corps_anonyme(n);
     if corps || anonyme {
         let texte = |c: Node| c.utf8_text(ctx.texte.as_bytes()).unwrap_or("").to_string();
         let pere = portee

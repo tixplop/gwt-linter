@@ -4,6 +4,7 @@ use crate::declarations;
 use crate::gwtxml::{self, Module};
 use crate::sources::Contenu;
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// Type dont le nom n'a pas pu être résolu sûrement : aucun signalement ne doit s'y fonder.
@@ -33,12 +34,16 @@ pub struct Methode {
     /// Types des paramètres après effacement des génériques (le dernier est `T[]` si varargs).
     pub parametres: Vec<String>,
     pub retour: String,
+    /// Le type de retour écrit est une variable de type (`E`) : `retour` n'est que son effacement.
+    pub retour_variable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Champ {
     pub nom: String,
     pub type_champ: String,
+    /// Le type écrit est une variable de type : `type_champ` n'est que son effacement.
+    pub variable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,7 +88,6 @@ impl Methode {
 pub struct Index {
     pub types: BTreeMap<String, Type>,
     /// Noms des modules GWT (`paquet.Nom`) trouvés dans la source.
-    #[serde(default)]
     pub modules: BTreeSet<String>,
 }
 
@@ -156,6 +160,41 @@ impl Index {
         })
     }
 
+    /// Type de retour (nom qualifié) commun à toutes les méthodes `nom` de `arite` arguments de
+    /// `type_nom` et de ses parents ; `None` si une surcharge diffère, si le retour est une variable
+    /// de type, ou si un parent est inconnu (une surcharge pourrait s'y cacher).
+    pub fn retour_methode(&self, type_nom: &str, nom: &str, arite: usize) -> Option<String> {
+        let vus = RefCell::new(Vec::new());
+        let certain = self.chercher_dans_chaine(type_nom, &|t| {
+            let retours = t
+                .methodes
+                .iter()
+                .filter(|m| m.nom == nom && m.accepte(arite))
+                .map(|m| (m.retour.clone(), m.retour_variable));
+            vus.borrow_mut().extend(retours);
+            false
+        }) == Recherche::Absent;
+        let vus = vus.into_inner();
+        let (retour, variable) = vus.first()?.clone();
+        (certain && !variable && vus.iter().all(|v| *v == (retour.clone(), false)))
+            .then_some(retour)
+    }
+
+    /// Type (nom qualifié) du champ `nom` de `type_nom` ou de ses parents ; `None` si absent ou si
+    /// le type écrit est une variable de type.
+    pub fn type_du_champ(&self, type_nom: &str, nom: &str) -> Option<String> {
+        let champ = RefCell::new(None);
+        self.chercher_dans_chaine(type_nom, &|t| {
+            let c = t.champs.iter().find(|c| c.nom == nom);
+            *champ.borrow_mut() = c.cloned();
+            c.is_some()
+        });
+        champ
+            .into_inner()
+            .filter(|c| !c.variable)
+            .map(|c| c.type_champ)
+    }
+
     /// Champ `nom` dans `type_nom` et ses parents.
     pub fn chercher_champ(&self, type_nom: &str, nom: &str) -> Recherche {
         self.chercher_dans_chaine(type_nom, &|t| t.champs.iter().any(|c| c.nom == nom))
@@ -171,11 +210,16 @@ impl Index {
 
     /// Indexe tous les `.java` de `contenu` ; les `.gwt.xml` donnent l'indication client.
     pub fn construire(contenu: &Contenu, origine: Origine) -> Result<Index, String> {
-        Self::construire_complet(contenu, origine).map(|c| c.index)
+        Self::construire_complet(contenu, origine, &Index::default()).map(|c| c.index)
     }
 
-    /// Comme `construire`, avec aussi les modules, les paquets et les fichiers clients.
-    pub fn construire_complet(contenu: &Contenu, origine: Origine) -> Result<Construit, String> {
+    /// Comme `construire`, avec aussi les modules, les paquets et les fichiers clients ;
+    /// `reference` (fork, bibliothèques) aide à résoudre les types écrits dans la source.
+    pub fn construire_complet(
+        contenu: &Contenu,
+        origine: Origine,
+        reference: &Index,
+    ) -> Result<Construit, String> {
         let javas: Vec<_> = contenu
             .fichiers
             .iter()
@@ -201,7 +245,9 @@ impl Index {
         }
         let mut fichiers_clients = Vec::new();
         for f in &javas {
-            let d = declarations::extraire(&f.texte, origine, &|n| connus.contains(n));
+            let d = declarations::extraire(&f.texte, origine, &|n| {
+                connus.contains(n) || reference.chercher(n).is_some()
+            });
             let client = gwtxml::est_client(&modules, &f.chemin, &d.paquet).is_some();
             if client {
                 fichiers_clients.push(f.chemin.clone());
@@ -399,6 +445,7 @@ mod tests {
             varargs: false,
             parametres: vec![],
             retour: "java.lang.String".into(),
+            retour_variable: false,
         });
         i.types.insert(o.nom.clone(), o);
         let mut e = i.chercher("java.lang.Object").unwrap().clone();
