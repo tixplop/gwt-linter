@@ -1,25 +1,21 @@
 mod cli;
 
-use gwt_fork_linter::sources;
+use gwt_fork_linter::cache;
+use gwt_fork_linter::index::{Index, Origine};
+use std::path::Path;
 
-fn fork_ou_sortie(cli: &cli::Cli) -> sources::Contenu {
-    match sources::lire(&cli.fork) {
-        Ok(c) if c.a_du_java() => c,
-        Ok(_) => {
-            eprintln!(
-                "erreur : le fork ne contient aucun fichier .java : {}",
-                cli.fork.display()
-            );
-            std::process::exit(2);
-        }
-        Err(e) => {
-            eprintln!("erreur : fork : {e}");
-            std::process::exit(2);
-        }
-    }
+fn index_ou_sortie(source: &Path, origine: Origine, nom: &str, cli: &cli::Cli) -> Index {
+    let dossier = cache::dossier_cache_env(cli.cache_dir.clone());
+    cache::charger(source, origine, &dossier, cli.verbose).unwrap_or_else(|e| {
+        eprintln!("erreur : {nom} : {e}");
+        std::process::exit(2);
+    })
 }
 
 fn main() {
     let cli = cli::parse_args();
-    let _fork = fork_ou_sortie(&cli);
+    let mut index = index_ou_sortie(&cli.fork, Origine::Fork, "fork", &cli);
+    for lib in &cli.lib {
+        index.fusionner(index_ou_sortie(lib, Origine::Bibliotheque, "lib", &cli));
+    }
 }

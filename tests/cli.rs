@@ -8,6 +8,8 @@ fn run(name: &str, args: &[&str]) -> Output {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("X.java"), "class X {}").unwrap();
+    std::fs::create_dir_all(dir.join("a")).unwrap();
+    std::fs::write(dir.join("a/A.java"), "class A {}").unwrap();
     Command::new(env!("CARGO_BIN_EXE_gwt-fork-linter"))
         .args(args)
         .arg("--cache-dir")

@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Un fichier lu : chemin relatif (séparateur `/`) et texte.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,7 +39,11 @@ fn utile(chemin: &str) -> bool {
 pub fn lire(chemin: &Path) -> Result<Contenu, String> {
     let mut contenu = Contenu::default();
     if chemin.is_dir() {
-        parcourir(chemin, "", &mut contenu)?;
+        for (relatif, reel) in fichiers_utiles(chemin)? {
+            let octets = fs::read(&reel)
+                .map_err(|e| format!("lecture de {} impossible : {e}", reel.display()))?;
+            contenu.ajouter(relatif, octets);
+        }
     } else if chemin.is_file() {
         lire_jar(chemin, &mut contenu)?;
     } else {
@@ -50,7 +54,18 @@ pub fn lire(chemin: &Path) -> Result<Contenu, String> {
     Ok(contenu)
 }
 
-fn parcourir(dossier: &Path, prefixe: &str, contenu: &mut Contenu) -> Result<(), String> {
+/// Fichiers utiles d'un dossier (récursif, sans dossiers cachés ni `target`) : (chemin relatif, chemin réel).
+pub fn fichiers_utiles(dossier: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+    let mut sortie = Vec::new();
+    parcourir(dossier, "", &mut sortie)?;
+    Ok(sortie)
+}
+
+fn parcourir(
+    dossier: &Path,
+    prefixe: &str,
+    sortie: &mut Vec<(String, PathBuf)>,
+) -> Result<(), String> {
     let erreur = |e: std::io::Error| format!("lecture de {} impossible : {e}", dossier.display());
     for entree in fs::read_dir(dossier).map_err(erreur)? {
         let entree = entree.map_err(erreur)?;
@@ -59,12 +74,10 @@ fn parcourir(dossier: &Path, prefixe: &str, contenu: &mut Contenu) -> Result<(),
         let chemin = entree.path();
         if chemin.is_dir() {
             if !nom.starts_with('.') && nom != "target" {
-                parcourir(&chemin, &format!("{relatif}/"), contenu)?;
+                parcourir(&chemin, &format!("{relatif}/"), sortie)?;
             }
         } else if utile(&relatif) {
-            let octets = fs::read(&chemin)
-                .map_err(|e| format!("lecture de {} impossible : {e}", chemin.display()))?;
-            contenu.ajouter(relatif, octets);
+            sortie.push((relatif, chemin));
         }
     }
     Ok(())
