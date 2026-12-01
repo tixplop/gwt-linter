@@ -23,6 +23,8 @@ gwt-fork-linter --fork <dossier-ou-jar> [--lib <dossier-ou-jar>]… [--project <
 - `--verbose` : détails sur la progression.
 - `fichiers` : si donnés, seuls ces fichiers sont vérifiés (défaut : tout le code client).
 
+L'aide complète en français (options, exemples, codes retour, règles) s'affiche avec `gwt-fork-linter --help`.
+
 Exemple :
 
 ```

@@ -1,5 +1,6 @@
 #![allow(non_snake_case)]
 
+use gwt_fork_linter::rapport::{Niveau, Regle};
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -98,11 +99,71 @@ fn REQ014_AC6_option_sans_valeur() {
 }
 
 #[test]
-fn REQ014_AC6_aide_et_version_inchanges() {
-    let o = run("fr-aide", &["--help"]);
-    assert_eq!(o.status.code(), Some(0));
-    assert!(String::from_utf8_lossy(&o.stdout).contains("--fork"));
+fn REQ014_AC6_version_seule() {
     let o = run("fr-version", &["--version"]);
     assert_eq!(o.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&o.stdout).contains("gwt-fork-linter"));
+}
+
+#[test]
+fn REQ014_AC7_AC8_AC9_aide_complete_en_francais() {
+    for (nom, opt) in [("fr-aide-long", "--help"), ("fr-aide-court", "-h")] {
+        let o = run(nom, &[opt]);
+        assert_eq!(o.status.code(), Some(0));
+        assert!(o.stderr.is_empty());
+        let s = String::from_utf8_lossy(&o.stdout).to_string();
+        for interdit in [
+            "Usage:",
+            "Options:",
+            "Arguments:",
+            "Print help",
+            "Print version",
+        ] {
+            assert!(!s.contains(interdit), "{interdit} dans l'aide");
+        }
+        for attendu in [
+            "--fork",
+            "--lib",
+            "--project",
+            "--format",
+            "--cache-dir",
+            "--verbose",
+            "--help",
+            "--version",
+            "fichiers",
+            "`.`",
+            "`text`",
+            "`json`",
+            "Utilisation :",
+            "Exemples :",
+            "Codes retour :",
+            "<fichier>:<ligne>:<colonne>:",
+        ] {
+            assert!(s.contains(attendu), "{attendu} absent de l'aide");
+        }
+        let apres_codes = &s[s.find("Codes retour :").unwrap()..];
+        for code in ["0 :", "1 :", "2 :"] {
+            assert!(
+                apres_codes.contains(code),
+                "code {code} absent après Codes retour"
+            );
+        }
+        let debut_erreurs = s.find("Erreurs :").unwrap();
+        let debut_avert = s.find("Avertissements (").unwrap();
+        assert!(debut_erreurs < debut_avert);
+        for r in Regle::TOUTES {
+            let pos = s
+                .find(r.identifiant())
+                .unwrap_or_else(|| panic!("règle {} absente", r.identifiant()));
+            match r.niveau() {
+                Niveau::Erreur => assert!(
+                    pos > debut_erreurs && pos < debut_avert,
+                    "{}",
+                    r.identifiant()
+                ),
+                Niveau::Avertissement => assert!(pos > debut_avert, "{}", r.identifiant()),
+            }
+        }
+        assert!(s.matches("gwt-fork-linter --fork").count() >= 4);
+    }
 }

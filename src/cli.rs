@@ -1,5 +1,5 @@
 use clap::error::{ContextKind, ContextValue, ErrorKind};
-use clap::{Parser, ValueEnum};
+use clap::{ArgAction, Parser, ValueEnum};
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -8,10 +8,65 @@ pub enum Format {
     Json,
 }
 
+/// Aide affichée par `--help` : texte fixe en français.
+const AIDE: &str = "\
+Vérifie le code client GWT d'un projet contre le fork GWT : types, méthodes, champs et références JSNI absents du fork.
+
+Utilisation : gwt-fork-linter --fork <chemin> [options] [fichiers…]
+
+Options :
+  --fork <chemin>        Dossier ou jar de sources du fork GWT (obligatoire)
+  --lib <chemin>         Source de référence supplémentaire, dossier ou jar (répétable)
+  --project <dossier>    Dossier du projet à vérifier (défaut : `.`, le dossier courant)
+  --format <format>      Format du rapport : `text` (défaut) ou `json`
+  --cache-dir <dossier>  Dossier du cache de l'index (défaut : `$XDG_CACHE_HOME/gwt-fork-linter/`, sinon `~/.cache/gwt-fork-linter/`)
+  --verbose              Affiche des détails sur la progression
+  -h, --help             Affiche cette aide
+  -V, --version          Affiche la version
+
+Arguments :
+  fichiers…              Fichiers à vérifier ; sans fichiers, tout le code client du projet (les autres fichiers, non client ou non `.java`, sont ignorés)
+
+Exemples :
+  Tout le projet courant :
+    gwt-fork-linter --fork ~/gwt-fork/src
+  Fichiers ciblés, comme dans un pre-commit :
+    gwt-fork-linter --fork ~/gwt-fork/src src/com/acme/client/App.java
+  Rapport JSON avec une bibliothèque de plus :
+    gwt-fork-linter --fork ~/gwt-fork/src --lib libs/extra-sources.jar --format json
+
+Rapport :
+  Une ligne par problème : <fichier>:<ligne>:<colonne>: <niveau> [<règle>] <message>
+  Avec --format json : un objet {\"diagnostics\":[…],\"erreurs\":n,\"avertissements\":n}.
+
+Codes retour :
+  0 : aucune erreur (les avertissements sont permis)
+  1 : au moins une erreur
+  2 : usage incorrect, projet, fork ou --lib introuvable ou illisible
+
+Règles :
+  Erreurs :
+    type-indisponible        type absent du fork et des --lib
+    type-non-client          type connu mais hors des chemins client des modules GWT
+    methode-absente          méthode absente du type
+    champ-absent             champ absent du type
+    arite-methode            aucune méthode du type n'accepte ce nombre d'arguments
+    jsni-type-introuvable    type introuvable dans une référence JSNI
+    jsni-membre-absent       membre absent dans une référence JSNI
+    jsni-signature-invalide  signature invalide dans une référence JSNI
+    jsni-arite               nombre d'arguments incorrect dans une référence JSNI
+  Avertissements (ne changent pas le code retour) :
+    module-introuvable       module hérité absent
+    fichier-non-analysable   fichier à erreur de syntaxe ou non UTF-8
+";
+
 /// Vérifie le code client GWT d'un projet contre le fork GWT.
 #[derive(Parser, Debug)]
-#[command(version, about)]
+#[command(version, disable_help_flag = true, override_help = AIDE)]
 pub struct Cli {
+    /// Affiche cette aide
+    #[arg(short = 'h', long, action = ArgAction::Help)]
+    help: Option<bool>,
     /// Dossier ou jar de sources du fork GWT
     #[arg(long)]
     pub fork: PathBuf,
