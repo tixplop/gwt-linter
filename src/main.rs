@@ -1,8 +1,6 @@
 mod cli;
-// Consommé par les tâches suivantes (index, analyse).
-#[allow(dead_code)]
-mod gwtxml;
-mod sources;
+
+use gwt_fork_linter::sources;
 
 fn fork_ou_sortie(cli: &cli::Cli) -> sources::Contenu {
     match sources::lire(&cli.fork) {
