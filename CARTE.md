@@ -2,7 +2,9 @@
 Format : une ligne par fichier ou dossier : `chemin` — rôle (REQ concernées).
 
 - `Cargo.toml` — crate, dépendances (DEC-001), profils de compilation
-- `.config/nextest.toml` — timeouts des tests
+- `.config/nextest.toml` — timeouts des tests, test de performance seul (`threads-required`) (REQ-016)
+- `tests/performance.rs` — intégration : projet généré de plus de 500 000 lignes, cache du fork construit, vérification complète en moins de 5 s (REQ-016)
+- `tests/acceptation.rs` — test optionnel sur le vrai fork (variable `GWT_FORK_REEL`), sans effet sinon (REQ-016)
 - `src/main.rs` — point d'entrée du binaire : indexe le fork et les `--lib` via le cache, analyse le projet, écrit le rapport texte ou JSON et sort avec son code retour (REQ-002, REQ-003, REQ-012, REQ-013, REQ-014)
 - `src/cli.rs` — options de la ligne de commande, erreurs d'usage en code 2 (REQ-014)
 - `tests/cli.rs` — tests d'intégration de la ligne de commande (REQ-014)
