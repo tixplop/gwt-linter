@@ -1,0 +1,294 @@
+//! Lecture des `.gwt.xml` et détermination du code client.
+
+use std::collections::HashSet;
+
+/// Façon dont un fichier est du code client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Client {
+    Source,
+    SuperSource,
+}
+
+/// Un élément `source` ou `super-source` avec ses filtres.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Regle {
+    pub chemin: String,
+    pub super_source: bool,
+    pub includes: Vec<String>,
+    pub excludes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Module {
+    /// Dossier du `.gwt.xml` (relatif, séparateur `/`, sans `/` final).
+    pub dossier: String,
+    /// Paquet déduit du dossier, séparé par des points.
+    pub paquet: String,
+    pub inherits: Vec<String>,
+    pub regles: Vec<Regle>,
+}
+
+fn liste(valeur: Option<&str>) -> Vec<String> {
+    valeur
+        .unwrap_or("")
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// Lit un `.gwt.xml` ; `paquets` : paquets déclarés par les fichiers Java de la même source.
+pub fn lire_module(chemin: &str, texte: &str, paquets: &HashSet<String>) -> Result<Module, String> {
+    let doc = roxmltree::Document::parse(texte).map_err(|e| format!("{chemin} : {e}"))?;
+    let dossier = chemin.rsplit_once('/').map_or("", |(d, _)| d).to_string();
+    let mut module = Module {
+        paquet: deduire_paquet(&dossier, paquets),
+        dossier,
+        inherits: Vec::new(),
+        regles: Vec::new(),
+    };
+    for n in doc.root_element().children().filter(|n| n.is_element()) {
+        match n.tag_name().name() {
+            "inherits" => module
+                .inherits
+                .extend(n.attribute("name").map(str::to_string)),
+            nom @ ("source" | "super-source") => {
+                let mut includes = liste(n.attribute("includes"));
+                let mut excludes = liste(n.attribute("excludes"));
+                for f in n.children().filter(|f| f.is_element()) {
+                    let Some(nom_f) = f.attribute("name") else {
+                        continue;
+                    };
+                    match f.tag_name().name() {
+                        "include" => includes.push(nom_f.to_string()),
+                        "exclude" => excludes.push(nom_f.to_string()),
+                        _ => {}
+                    }
+                }
+                module.regles.push(Regle {
+                    chemin: n
+                        .attribute("path")
+                        .unwrap_or("")
+                        .trim_matches('/')
+                        .to_string(),
+                    super_source: nom == "super-source",
+                    includes,
+                    excludes,
+                });
+            }
+            _ => {}
+        }
+    }
+    if !module.regles.iter().any(|r| !r.super_source) {
+        module.regles.push(Regle {
+            chemin: "client".into(),
+            super_source: false,
+            includes: Vec::new(),
+            excludes: Vec::new(),
+        });
+    }
+    Ok(module)
+}
+
+/// Plus longue fin du dossier qui est un paquet déclaré ou un début de paquet déclaré.
+pub fn deduire_paquet(dossier: &str, paquets: &HashSet<String>) -> String {
+    let segments: Vec<&str> = dossier.split('/').filter(|s| !s.is_empty()).collect();
+    for debut in 0..segments.len() {
+        let candidat = segments[debut..].join(".");
+        let prefixe = format!("{candidat}.");
+        if paquets
+            .iter()
+            .any(|p| *p == candidat || p.starts_with(&prefixe))
+        {
+            return candidat;
+        }
+    }
+    segments.join(".")
+}
+
+/// Motif Ant (`*`, `**`, `?`) contre un chemin relatif.
+pub fn motif_ant(motif: &str, chemin: &str) -> bool {
+    let mut motif = motif.trim_start_matches('/').to_string();
+    if motif.ends_with('/') {
+        motif.push_str("**");
+    }
+    let m: Vec<&str> = motif.split('/').collect();
+    let c: Vec<&str> = chemin.split('/').collect();
+    segments(&m, &c)
+}
+
+fn segments(m: &[&str], c: &[&str]) -> bool {
+    match m.split_first() {
+        None => c.is_empty(),
+        Some((&"**", reste)) => (0..=c.len()).any(|i| segments(reste, &c[i..])),
+        Some((p, reste)) => {
+            !c.is_empty() && glob(p.as_bytes(), c[0].as_bytes()) && segments(reste, &c[1..])
+        }
+    }
+}
+
+fn glob(p: &[u8], t: &[u8]) -> bool {
+    match p.split_first() {
+        None => t.is_empty(),
+        Some((b'*', reste)) => (0..=t.len()).any(|i| glob(reste, &t[i..])),
+        Some((b'?', reste)) => !t.is_empty() && glob(reste, &t[1..]),
+        Some((x, reste)) => t.first() == Some(x) && glob(reste, &t[1..]),
+    }
+}
+
+fn filtres_ok(regle: &Regle, relatif: &str) -> bool {
+    (regle.includes.is_empty() || regle.includes.iter().any(|m| motif_ant(m, relatif)))
+        && !regle.excludes.iter().any(|m| motif_ant(m, relatif))
+}
+
+/// Le fichier `chemin` (relatif à la source), qui déclare `paquet_declare`, est-il du code client ?
+/// Une `source` s'applique d'après le paquet déclaré ; une `super-source` d'après l'emplacement du fichier.
+pub fn est_client(modules: &[Module], chemin: &str, paquet_declare: &str) -> Option<Client> {
+    let nom = chemin.rsplit('/').next().unwrap_or(chemin);
+    let mut resultat = None;
+    for module in modules {
+        for regle in &module.regles {
+            if regle.super_source {
+                let racine = [module.dossier.as_str(), regle.chemin.as_str()]
+                    .iter()
+                    .filter(|s| !s.is_empty())
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join("/");
+                if let Some(relatif) = apres_racine(chemin, &racine)
+                    && filtres_ok(regle, relatif)
+                {
+                    return Some(Client::SuperSource);
+                }
+            } else {
+                let racine = [module.paquet.as_str(), &regle.chemin.replace('/', ".")]
+                    .iter()
+                    .filter(|s| !s.is_empty())
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(".");
+                let reste = if racine.is_empty() {
+                    Some(paquet_declare)
+                } else if paquet_declare == racine {
+                    Some("")
+                } else {
+                    paquet_declare.strip_prefix(&format!("{racine}."))
+                };
+                if let Some(reste) = reste {
+                    let relatif = if reste.is_empty() {
+                        nom.to_string()
+                    } else {
+                        format!("{}/{nom}", reste.replace('.', "/"))
+                    };
+                    if filtres_ok(regle, &relatif) {
+                        resultat = Some(Client::Source);
+                    }
+                }
+            }
+        }
+    }
+    resultat
+}
+
+/// Chemin relatif à `racine` si `chemin` contient `racine/` à une frontière de segment.
+fn apres_racine<'a>(chemin: &'a str, racine: &str) -> Option<&'a str> {
+    if racine.is_empty() {
+        return Some(chemin);
+    }
+    if let Some(r) = chemin.strip_prefix(&format!("{racine}/")) {
+        return Some(r);
+    }
+    let milieu = format!("/{racine}/");
+    chemin.find(&milieu).map(|i| &chemin[i + milieu.len()..])
+}
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod tests {
+    use super::*;
+
+    fn module(xml: &str) -> Module {
+        let paquets = HashSet::from(["com.acme.client".to_string()]);
+        lire_module("com/acme/App.gwt.xml", xml, &paquets).unwrap()
+    }
+
+    #[test]
+    fn REQ004_AC2_filtres_elements_et_attributs() {
+        let m = module(
+            r#"<module><source path="client">
+                 <include name="**/*.java"/><exclude name="gen/**"/>
+               </source>
+               <source path="autre" includes="a/*.java, b/?.java" excludes="**/Skip*.java"/></module>"#,
+        );
+        let c = |p: &str, d: &str| est_client(std::slice::from_ref(&m), p, d);
+        assert_eq!(
+            c("com/acme/client/Vue.java", "com.acme.client"),
+            Some(Client::Source)
+        );
+        assert_eq!(c("com/acme/client/gen/G.java", "com.acme.client.gen"), None);
+        assert_eq!(
+            c("com/acme/autre/a/X.java", "com.acme.autre.a"),
+            Some(Client::Source)
+        );
+        assert_eq!(
+            c("com/acme/autre/b/Y.java", "com.acme.autre.b"),
+            Some(Client::Source)
+        );
+        assert_eq!(c("com/acme/autre/b/YY.java", "com.acme.autre.b"), None);
+        assert_eq!(c("com/acme/autre/a/SkipMe.java", "com.acme.autre.a"), None);
+        assert_eq!(c("com/acme/server/Dao.java", "com.acme.server"), None);
+    }
+
+    #[test]
+    fn REQ004_AC2_motifs_ant() {
+        assert!(motif_ant("**/*.java", "A.java"));
+        assert!(motif_ant("**/*.java", "a/b/A.java"));
+        assert!(motif_ant("a/**", "a/b/c.java"));
+        assert!(motif_ant("a/", "a/b.java"));
+        assert!(!motif_ant("a/*.java", "a/b/c.java"));
+        assert!(motif_ant("?.java", "A.java"));
+        assert!(!motif_ant("?.java", "AB.java"));
+    }
+
+    #[test]
+    fn REQ004_AC3_defaut_client_sans_source() {
+        let m = module(r#"<module><inherits name="com.google.gwt.user.User"/></module>"#);
+        assert_eq!(m.inherits, ["com.google.gwt.user.User"]);
+        assert_eq!(m.regles.len(), 1);
+        assert_eq!(m.regles[0].chemin, "client");
+        let c = |p: &str, d: &str| est_client(std::slice::from_ref(&m), p, d);
+        assert_eq!(
+            c("com/acme/client/Vue.java", "com.acme.client"),
+            Some(Client::Source)
+        );
+        assert_eq!(c("com/acme/server/Dao.java", "com.acme.server"), None);
+    }
+
+    #[test]
+    fn super_source_et_paquet_deduit() {
+        let m = lire_module(
+            "src/main/resources/com/acme/App.gwt.xml",
+            r#"<module><super-source path="translatable"/></module>"#,
+            &HashSet::from(["com.acme.client".to_string()]),
+        )
+        .unwrap();
+        assert_eq!(m.paquet, "com.acme");
+        let ms = [m];
+        assert_eq!(
+            est_client(
+                &ms,
+                "src/main/resources/com/acme/translatable/java/lang/String.java",
+                "java.lang"
+            ),
+            Some(Client::SuperSource)
+        );
+        assert_eq!(
+            est_client(
+                &ms,
+                "src/main/java/com/acme/client/V.java",
+                "com.acme.client"
+            ),
+            Some(Client::Source)
+        );
+    }
+}

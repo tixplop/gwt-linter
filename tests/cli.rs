@@ -7,6 +7,7 @@ fn run(name: &str, args: &[&str]) -> Output {
     let dir: PathBuf = std::env::temp_dir().join(format!("cli-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("X.java"), "class X {}").unwrap();
     Command::new(env!("CARGO_BIN_EXE_gwt-fork-linter"))
         .args(args)
         .arg("--cache-dir")
