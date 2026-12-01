@@ -1,0 +1,136 @@
+# gwt-fork-linter
+
+Vérifie le code client d'un projet GWT contre un fork de GWT (sources de l'émulation JRE et des classes `com.google.gwt…`), sans JVM ni réseau. Il signale les types, méthodes, champs et références JSNI que le fork n'offre pas, avant la compilation GWT.
+
+## Installation
+
+```
+cargo install --path .
+```
+
+## Usage
+
+```
+gwt-fork-linter --fork <dossier-ou-jar> [--lib <dossier-ou-jar>]… [--project <dossier>]
+                [--format text|json] [--cache-dir <dossier>] [--verbose] [fichiers…]
+```
+
+- `--fork` (obligatoire) : dossier ou jar de sources du fork GWT.
+- `--lib` : source de référence supplémentaire (dossier ou jar), répétable.
+- `--project` : dossier du projet (défaut : dossier courant).
+- `--format` : `text` (défaut) ou `json`.
+- `--cache-dir` : dossier du cache de l'index.
+- `--verbose` : détails sur la progression.
+- `fichiers` : si donnés, seuls ces fichiers sont vérifiés (défaut : tout le code client).
+
+Exemple :
+
+```
+gwt-fork-linter --fork ~/gwt-fork/src --lib libs/gwt-extra-sources.jar --project .
+```
+
+### Hook pre-commit
+
+```yaml
+repos:
+  - repo: local
+    hooks:
+      - id: gwt-fork-linter
+        name: gwt-fork-linter
+        entry: gwt-fork-linter --fork /chemin/vers/gwt-fork
+        language: system
+        files: \.java$
+```
+
+pre-commit ajoute les fichiers modifiés à la fin de la commande : seuls ceux-ci sont vérifiés.
+
+### Maven (`exec-maven-plugin`)
+
+```xml
+<plugin>
+  <groupId>org.codehaus.mojo</groupId>
+  <artifactId>exec-maven-plugin</artifactId>
+  <version>3.1.0</version>
+  <executions>
+    <execution>
+      <id>gwt-fork-linter</id>
+      <phase>validate</phase>
+      <goals><goal>exec</goal></goals>
+      <configuration>
+        <executable>gwt-fork-linter</executable>
+        <arguments>
+          <argument>--fork</argument>
+          <argument>${gwt.fork.sources}</argument>
+          <argument>--project</argument>
+          <argument>${project.basedir}</argument>
+        </arguments>
+      </configuration>
+    </execution>
+  </executions>
+</plugin>
+```
+
+Le build échoue si le code retour est 1.
+
+## Rapport
+
+### Texte (défaut)
+
+Une ligne par diagnostic, triée, puis un résumé :
+
+```
+src/com/acme/client/App.java:12:5: erreur [type-indisponible] type indisponible côté client : java.io.File
+1 erreur(s), 0 avertissement(s)
+```
+
+Format : `fichier:ligne:colonne: niveau [règle] message`.
+
+### JSON (`--format json`)
+
+```json
+{"diagnostics":[{"fichier":"src/com/acme/client/App.java","ligne":12,"colonne":5,"niveau":"erreur","regle":"type-indisponible","message":"type indisponible côté client : java.io.File"}],"erreurs":1,"avertissements":0}
+```
+
+`niveau` vaut `erreur` ou `avertissement`.
+
+## Règles
+
+Erreurs :
+
+- `type-indisponible` : type absent du fork et des `--lib`.
+- `type-non-client` : type connu mais hors des chemins client des modules GWT.
+- `methode-absente` : méthode absente du type.
+- `champ-absent` : champ absent du type.
+- `arite-methode` : aucune méthode du type n'accepte ce nombre d'arguments.
+- `jsni-type-introuvable`, `jsni-membre-absent`, `jsni-signature-invalide`, `jsni-arite` : mêmes contrôles sur les références `@type::membre(sig)(args)` des blocs JSNI.
+
+Avertissements (ne changent pas le code retour) :
+
+- `module-introuvable` : module hérité absent.
+- `fichier-non-analysable` : fichier à erreur de syntaxe ou non UTF-8.
+
+## Cache
+
+L'index de chaque source (fork, chaque `--lib`) est stocké en JSON dans `$XDG_CACHE_HOME/gwt-fork-linter/`, sinon `~/.cache/gwt-fork-linter/`, ou dans `--cache-dir`. Il est regénéré si le chemin, la taille ou la date de modification d'un fichier de la source change, ou si la version de l'outil change. Un checkout neuf en CI regénère l'index sans erreur, sauf si la CI conserve le dossier de cache.
+
+## Codes retour
+
+- `0` : aucune erreur (les avertissements sont permis).
+- `1` : au moins une erreur.
+- `2` : usage incorrect, projet, fork ou `--lib` introuvable ou illisible.
+
+## Ce qui n'est volontairement pas vérifié
+
+Principe : zéro faux positif. Quand l'outil n'est pas sûr (type de receveur incertain, nom non résolu avec certitude, élément sous `@GwtIncompatible`, commentaires, chaînes, annotations), il ne dit rien. Seuls les cas certains sont signalés.
+
+## Tests
+
+```
+cargo nextest run
+```
+
+Le test d'acceptation sur le vrai fork ne fait rien par défaut. Pour le lancer, donnez le chemin du fork (jamais versionné) :
+
+```
+GWT_FORK_REEL=/chemin/vers/le/fork cargo nextest run --test acceptation
+```
