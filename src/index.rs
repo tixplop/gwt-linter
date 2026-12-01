@@ -160,6 +160,57 @@ impl Index {
         })
     }
 
+    /// Méthode `nom` dont les types de paramètres effacés sont `signature` (types qualifiés,
+    /// tableaux notés `[]`), dans `type_nom` et ses parents ; un paramètre non résolu dans l'index
+    /// est supposé convenir (`Trouve`).
+    pub fn chercher_signature(&self, type_nom: &str, nom: &str, signature: &[String]) -> Recherche {
+        self.chercher_dans_chaine(type_nom, &|t| {
+            t.methodes
+                .iter()
+                .any(|m| m.nom == nom && self.parametres_conviennent(&m.parametres, signature))
+        })
+    }
+
+    /// Constructeur de `type_nom` de paramètres `signature` ; une classe sans constructeur écrit
+    /// a le constructeur par défaut sans paramètre.
+    pub fn chercher_constructeur(&self, type_nom: &str, signature: &[String]) -> Recherche {
+        let Some(t) = self.types.get(type_nom) else {
+            return Recherche::Incertain;
+        };
+        if t.constructeurs.is_empty() && t.genre == Genre::Classe {
+            return if signature.is_empty() {
+                Recherche::Trouve
+            } else {
+                Recherche::Absent
+            };
+        }
+        if t.constructeurs
+            .iter()
+            .any(|c| self.parametres_conviennent(&c.parametres, signature))
+        {
+            Recherche::Trouve
+        } else {
+            Recherche::Absent
+        }
+    }
+
+    fn parametres_conviennent(&self, declares: &[String], signature: &[String]) -> bool {
+        fn base(t: &str) -> (&str, usize) {
+            let b = t.trim_end_matches("[]");
+            (b, (t.len() - b.len()) / 2)
+        }
+        const PRIMITIFS: [&str; 8] = [
+            "boolean", "byte", "char", "short", "int", "long", "float", "double",
+        ];
+        declares.len() == signature.len()
+            && declares.iter().zip(signature).all(|(d, s)| {
+                let ((bd, nd), (_, ns)) = (base(d), base(s));
+                d == s
+                    || bd == INCONNU
+                    || (nd == ns && !PRIMITIFS.contains(&bd) && !self.types.contains_key(bd))
+            })
+    }
+
     /// Type de retour (nom qualifié) commun à toutes les méthodes `nom` de `arite` arguments de
     /// `type_nom` et de ses parents ; `None` si une surcharge diffère, si le retour est une variable
     /// de type, ou si un parent est inconnu (une surcharge pourrait s'y cacher).

@@ -1,6 +1,7 @@
 //! Parcours commun de l'arbre d'un fichier client : saute commentaires, chaînes, annotations et
 //! éléments `@GwtIncompatible`, et tient la pile des portées.
 
+pub mod jsni;
 pub mod membres;
 pub mod portee;
 pub mod receveurs;

@@ -35,7 +35,11 @@ impl ContexteFichier<'_> {
 pub type Verification = fn(&ContexteFichier) -> Vec<Diagnostic>;
 
 /// Vérifications appliquées à chaque fichier client.
-pub const VERIFICATIONS: &[Verification] = &[verif::types::verifier, verif::membres::verifier];
+pub const VERIFICATIONS: &[Verification] = &[
+    verif::types::verifier,
+    verif::membres::verifier,
+    verif::jsni::verifier,
+];
 
 /// Position (ligne, colonne, à partir de 1, en caractères) d'un octet du texte.
 pub fn position(texte: &str, octet: usize) -> (usize, usize) {

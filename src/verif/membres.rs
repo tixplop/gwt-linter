@@ -149,6 +149,15 @@ pub(super) mod tests {
         texte: &str,
         autres: &[(&str, &str)],
     ) -> Vec<(usize, Regle, String)> {
+        verifier_avec(verifier, texte, autres)
+    }
+
+    /// Comme `verifier_texte`, avec la vérification `verification`.
+    pub(in crate::verif) fn verifier_avec(
+        verification: crate::projet::Verification,
+        texte: &str,
+        autres: &[(&str, &str)],
+    ) -> Vec<(usize, Regle, String)> {
         let contenu = Contenu {
             fichiers: autres
                 .iter()
@@ -167,7 +176,7 @@ pub(super) mod tests {
         let projet = Index::construire_complet(&contenu, Origine::Projet, &index).unwrap();
         index.fusionner(projet.index);
         let texte = format!("package com.acme.client;\n{texte}");
-        crate::verif::types::tests::verifier_dans(verifier, index, &texte)
+        crate::verif::types::tests::verifier_dans(verification, index, &texte)
             .into_iter()
             .map(|(l, _, r, m)| (l, r, m))
             .collect()
