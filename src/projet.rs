@@ -1,0 +1,186 @@
+//! Analyse d'un projet : fichiers clients, vérifications, avertissements.
+
+use crate::gwtxml::{deduire_paquet, est_client};
+use crate::index::{Index, Origine};
+use crate::rapport::{Diagnostic, Rapport, Regle};
+use crate::sources::{self, Contenu};
+use rayon::prelude::*;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use tree_sitter::{Node, Parser, Tree};
+
+/// Ce que voit une vérification : un fichier client analysé et l'index de tout ce qui est connu.
+pub struct ContexteFichier<'a> {
+    pub chemin: &'a str,
+    pub texte: &'a str,
+    pub arbre: &'a Tree,
+    pub index: &'a Index,
+}
+
+pub type Verification = fn(&ContexteFichier) -> Vec<Diagnostic>;
+
+/// Vérifications appliquées à chaque fichier client.
+pub const VERIFICATIONS: &[Verification] = &[];
+
+/// Position (ligne, colonne, à partir de 1, en caractères) d'un octet du texte.
+pub fn position(texte: &str, octet: usize) -> (usize, usize) {
+    let avant = &texte[..octet.min(texte.len())];
+    let ligne = avant.matches('\n').count() + 1;
+    let debut = avant.rfind('\n').map_or(0, |i| i + 1);
+    (ligne, avant[debut..].chars().count() + 1)
+}
+
+fn premiere_erreur(n: Node) -> Option<usize> {
+    if n.is_error() || n.is_missing() {
+        return Some(n.start_byte());
+    }
+    if !n.has_error() {
+        return None;
+    }
+    let mut c = n.walk();
+    n.children(&mut c).find_map(premiere_erreur)
+}
+
+fn non_analysable(chemin: &str, ligne: usize, colonne: usize) -> Diagnostic {
+    Diagnostic {
+        fichier: chemin.to_string(),
+        ligne,
+        colonne,
+        regle: Regle::FichierNonAnalysable,
+        message: "fichier non analysable".into(),
+    }
+}
+
+fn analyser_fichier(chemin: &str, texte: &str, index: &Index) -> Vec<Diagnostic> {
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_java::LANGUAGE.into())
+        .expect("grammaire Java");
+    let Some(arbre) = parser.parse(texte, None) else {
+        return vec![non_analysable(chemin, 1, 1)];
+    };
+    let mut diagnostics = Vec::new();
+    if let Some(octet) = premiere_erreur(arbre.root_node()) {
+        let (l, c) = position(texte, octet);
+        diagnostics.push(non_analysable(chemin, l, c));
+    }
+    let ctx = ContexteFichier {
+        chemin,
+        texte,
+        arbre: &arbre,
+        index,
+    };
+    for v in VERIFICATIONS {
+        diagnostics.extend(v(&ctx));
+    }
+    diagnostics
+}
+
+/// Chemin relatif au projet (séparateur `/`) d'un fichier donné en argument, si il est dans le projet.
+fn relatif_au_projet(projet: &Path, fichier: &Path) -> Option<String> {
+    let projet = projet.canonicalize().ok()?;
+    let reel = fichier
+        .canonicalize()
+        .or_else(|_| projet.join(fichier).canonicalize())
+        .ok()?;
+    let relatif = reel.strip_prefix(&projet).ok()?;
+    Some(
+        relatif
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/"),
+    )
+}
+
+/// Analyse le projet. `reference` : index du fork et des bibliothèques. `fichiers` : si non vide,
+/// le rapport se limite à ces fichiers.
+pub fn analyser(projet: &Path, reference: Index, fichiers: &[PathBuf]) -> Result<Rapport, String> {
+    let contenu: Contenu = sources::lire(projet)?;
+    let construit = Index::construire_complet(&contenu, Origine::Projet)?;
+    let mut index = reference;
+    let modules_connus: HashSet<String> = index
+        .modules
+        .iter()
+        .cloned()
+        .chain(construit.modules.iter().map(|m| m.nom()))
+        .collect();
+    index.fusionner(construit.index);
+
+    let mut diagnostics = Vec::new();
+    let limite: Option<HashSet<String>> = (!fichiers.is_empty()).then(|| {
+        fichiers
+            .iter()
+            .filter_map(|f| relatif_au_projet(projet, f))
+            .collect()
+    });
+    let retenu = |chemin: &str| limite.as_ref().is_none_or(|l| l.contains(chemin));
+
+    if limite.is_none() {
+        for m in &construit.modules {
+            let chemin = format!("{}{}.gwt.xml", dossier_prefixe(&m.dossier), m.nom_court);
+            for (nom, (l, c)) in m.inherits.iter().zip(&m.positions_inherits) {
+                if !modules_connus.contains(nom) {
+                    diagnostics.push(Diagnostic {
+                        fichier: chemin.clone(),
+                        ligne: *l,
+                        colonne: *c,
+                        regle: Regle::ModuleIntrouvable,
+                        message: format!("module hérité introuvable : {nom}"),
+                    });
+                }
+            }
+        }
+    }
+
+    for chemin in contenu.illisibles.iter().filter(|c| c.ends_with(".java")) {
+        let dossier = chemin.rsplit_once('/').map_or("", |(d, _)| d);
+        let paquet = deduire_paquet(dossier, &construit.paquets);
+        if retenu(chemin) && est_client(&construit.modules, chemin, &paquet).is_some() {
+            diagnostics.push(non_analysable(chemin, 1, 1));
+        }
+    }
+
+    let clients: HashSet<&String> = construit.fichiers_clients.iter().collect();
+    let a_analyser: Vec<_> = contenu
+        .fichiers
+        .iter()
+        .filter(|f| clients.contains(&f.chemin) && retenu(&f.chemin))
+        .collect();
+    let index = &index;
+    let analyses: Vec<Vec<Diagnostic>> = a_analyser
+        .par_iter()
+        .map(|f| analyser_fichier(&f.chemin, &f.texte, index))
+        .collect();
+    diagnostics.extend(analyses.into_iter().flatten());
+    Ok(Rapport::nouveau(diagnostics))
+}
+
+fn dossier_prefixe(dossier: &str) -> String {
+    if dossier.is_empty() {
+        String::new()
+    } else {
+        format!("{dossier}/")
+    }
+}
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn position_en_caracteres() {
+        assert_eq!(position("ab\néc x", 6), (2, 3));
+        assert_eq!(position("a", 0), (1, 1));
+    }
+
+    #[test]
+    fn REQ015_AC1_premiere_erreur_de_syntaxe() {
+        let texte = "class A {\n  int x = ;\n}\n";
+        let d = analyser_fichier("A.java", texte, &Index::default());
+        assert_eq!(d.len(), 1);
+        assert_eq!((d[0].ligne, d[0].regle), (2, Regle::FichierNonAnalysable));
+        assert!(analyser_fichier("A.java", "class A {}", &Index::default()).is_empty());
+    }
+}

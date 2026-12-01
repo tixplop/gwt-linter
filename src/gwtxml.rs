@@ -25,7 +25,22 @@ pub struct Module {
     /// Paquet déduit du dossier, séparé par des points.
     pub paquet: String,
     pub inherits: Vec<String>,
+    /// Position (ligne, colonne, à partir de 1) de chaque `inherits`, dans le même ordre.
+    pub positions_inherits: Vec<(usize, usize)>,
+    /// Nom du fichier sans `.gwt.xml`.
+    pub nom_court: String,
     pub regles: Vec<Regle>,
+}
+
+impl Module {
+    /// Nom qualifié du module (`com.acme.App`).
+    pub fn nom(&self) -> String {
+        if self.paquet.is_empty() {
+            self.nom_court.clone()
+        } else {
+            format!("{}.{}", self.paquet, self.nom_court)
+        }
+    }
 }
 
 fn liste(valeur: Option<&str>) -> Vec<String> {
@@ -41,7 +56,13 @@ fn liste(valeur: Option<&str>) -> Vec<String> {
 pub fn lire_module(chemin: &str, texte: &str, paquets: &HashSet<String>) -> Result<Module, String> {
     let doc = roxmltree::Document::parse(texte).map_err(|e| format!("{chemin} : {e}"))?;
     let dossier = chemin.rsplit_once('/').map_or("", |(d, _)| d).to_string();
+    let fichier = chemin.rsplit('/').next().unwrap_or(chemin);
     let mut module = Module {
+        nom_court: fichier
+            .strip_suffix(".gwt.xml")
+            .unwrap_or(fichier)
+            .to_string(),
+        positions_inherits: Vec::new(),
         paquet: deduire_paquet(&dossier, paquets),
         dossier,
         inherits: Vec::new(),
@@ -49,9 +70,15 @@ pub fn lire_module(chemin: &str, texte: &str, paquets: &HashSet<String>) -> Resu
     };
     for n in doc.root_element().children().filter(|n| n.is_element()) {
         match n.tag_name().name() {
-            "inherits" => module
-                .inherits
-                .extend(n.attribute("name").map(str::to_string)),
+            "inherits" => {
+                if let Some(nom) = n.attribute("name") {
+                    let pos = doc.text_pos_at(n.range().start);
+                    module.inherits.push(nom.to_string());
+                    module
+                        .positions_inherits
+                        .push((pos.row as usize, pos.col as usize));
+                }
+            }
             nom @ ("source" | "super-source") => {
                 let mut includes = liste(n.attribute("includes"));
                 let mut excludes = liste(n.attribute("excludes"));

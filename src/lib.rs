@@ -4,4 +4,6 @@ pub mod cache;
 pub mod declarations;
 pub mod gwtxml;
 pub mod index;
+pub mod projet;
+pub mod rapport;
 pub mod sources;

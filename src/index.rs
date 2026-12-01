@@ -4,7 +4,7 @@ use crate::declarations;
 use crate::gwtxml::{self, Module};
 use crate::sources::Contenu;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// Type dont le nom n'a pas pu être résolu sûrement : aucun signalement ne doit s'y fonder.
 pub const INCONNU: &str = "?";
@@ -63,6 +63,19 @@ pub struct Type {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Index {
     pub types: BTreeMap<String, Type>,
+    /// Noms des modules GWT (`paquet.Nom`) trouvés dans la source.
+    #[serde(default)]
+    pub modules: BTreeSet<String>,
+}
+
+/// Résultat complet de l'indexation d'une source : index, modules lus, paquets déclarés et
+/// chemins des fichiers Java en code client.
+#[derive(Debug)]
+pub struct Construit {
+    pub index: Index,
+    pub modules: Vec<Module>,
+    pub paquets: HashSet<String>,
+    pub fichiers_clients: Vec<String>,
 }
 
 impl Index {
@@ -75,10 +88,16 @@ impl Index {
         for (nom, t) in autre.types {
             self.types.entry(nom).or_insert(t);
         }
+        self.modules.extend(autre.modules);
     }
 
     /// Indexe tous les `.java` de `contenu` ; les `.gwt.xml` donnent l'indication client.
     pub fn construire(contenu: &Contenu, origine: Origine) -> Result<Index, String> {
+        Self::construire_complet(contenu, origine).map(|c| c.index)
+    }
+
+    /// Comme `construire`, avec aussi les modules, les paquets et les fichiers clients.
+    pub fn construire_complet(contenu: &Contenu, origine: Origine) -> Result<Construit, String> {
         let javas: Vec<_> = contenu
             .fichiers
             .iter()
@@ -99,9 +118,16 @@ impl Index {
             .map(|f| gwtxml::lire_module(&f.chemin, &f.texte, &paquets))
             .collect::<Result<_, _>>()?;
         let mut index = Index::default();
+        for m in &modules {
+            index.modules.insert(m.nom());
+        }
+        let mut fichiers_clients = Vec::new();
         for f in &javas {
             let d = declarations::extraire(&f.texte, origine, &|n| connus.contains(n));
             let client = gwtxml::est_client(&modules, &f.chemin, &d.paquet).is_some();
+            if client {
+                fichiers_clients.push(f.chemin.clone());
+            }
             for mut t in d.types {
                 t.client = client;
                 match index.types.get(&t.nom) {
@@ -112,7 +138,12 @@ impl Index {
                 }
             }
         }
-        Ok(index)
+        Ok(Construit {
+            index,
+            modules,
+            paquets,
+            fichiers_clients,
+        })
     }
 }
 

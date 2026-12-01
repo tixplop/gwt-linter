@@ -2,6 +2,7 @@ mod cli;
 
 use gwt_fork_linter::cache;
 use gwt_fork_linter::index::{Index, Origine};
+use gwt_fork_linter::projet;
 use std::path::Path;
 
 fn index_ou_sortie(source: &Path, origine: Origine, nom: &str, cli: &cli::Cli) -> Index {
@@ -18,4 +19,14 @@ fn main() {
     for lib in &cli.lib {
         index.fusionner(index_ou_sortie(lib, Origine::Bibliotheque, "lib", &cli));
     }
+    let rapport = projet::analyser(&cli.project, index, &cli.files).unwrap_or_else(|e| {
+        eprintln!("erreur : {e}");
+        std::process::exit(2);
+    });
+    let sortie = match cli.format {
+        cli::Format::Text => rapport.texte(),
+        cli::Format::Json => rapport.json(),
+    };
+    print!("{sortie}");
+    std::process::exit(rapport.code_retour());
 }
