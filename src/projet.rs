@@ -18,10 +18,24 @@ pub struct ContexteFichier<'a> {
     pub index: &'a Index,
 }
 
+impl ContexteFichier<'_> {
+    /// Diagnostic de la règle `regle` à l'octet `octet` du fichier.
+    pub fn diagnostic(&self, octet: usize, regle: Regle, message: String) -> Diagnostic {
+        let (ligne, colonne) = position(self.texte, octet);
+        Diagnostic {
+            fichier: self.chemin.to_string(),
+            ligne,
+            colonne,
+            regle,
+            message,
+        }
+    }
+}
+
 pub type Verification = fn(&ContexteFichier) -> Vec<Diagnostic>;
 
 /// Vérifications appliquées à chaque fichier client.
-pub const VERIFICATIONS: &[Verification] = &[verif::types::verifier];
+pub const VERIFICATIONS: &[Verification] = &[verif::types::verifier, verif::membres::verifier];
 
 /// Position (ligne, colonne, à partir de 1, en caractères) d'un octet du texte.
 pub fn position(texte: &str, octet: usize) -> (usize, usize) {

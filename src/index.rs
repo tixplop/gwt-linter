@@ -60,6 +60,25 @@ pub struct Type {
     pub origine: Origine,
 }
 
+/// Résultat d'une recherche de membre : `Incertain` si un parent est inconnu de l'index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recherche {
+    Trouve,
+    Absent,
+    Incertain,
+}
+
+impl Methode {
+    /// Accepte `n` arguments : arité exacte, ou au moins `paramètres - 1` pour un varargs.
+    pub fn accepte(&self, n: usize) -> bool {
+        if self.varargs {
+            n + 1 >= self.arite
+        } else {
+            n == self.arite
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Index {
     pub types: BTreeMap<String, Type>,
@@ -81,6 +100,65 @@ pub struct Construit {
 impl Index {
     pub fn chercher(&self, nom: &str) -> Option<&Type> {
         self.types.get(nom)
+    }
+
+    /// Cherche dans `depart`, ses parents et ses interfaces (avec `Object` et, pour un enum,
+    /// `Enum` implicites s'ils sont dans l'index) un type dont `trouve` est vrai.
+    fn chercher_dans_chaine(&self, depart: &str, trouve: &dyn Fn(&Type) -> bool) -> Recherche {
+        let mut vus = HashSet::new();
+        let mut a_voir = vec![depart.to_string()];
+        let mut incertain = false;
+        while let Some(nom) = a_voir.pop() {
+            if !vus.insert(nom.clone()) {
+                continue;
+            }
+            let Some(t) = self.types.get(&nom) else {
+                incertain = true;
+                continue;
+            };
+            if trouve(t) {
+                return Recherche::Trouve;
+            }
+            a_voir.extend(t.parent.iter().chain(&t.interfaces).cloned());
+            let implicites = [
+                (t.genre == Genre::Enum).then_some("java.lang.Enum"),
+                Some("java.lang.Object"),
+            ];
+            a_voir.extend(
+                implicites
+                    .into_iter()
+                    .flatten()
+                    .filter(|n| self.types.contains_key(*n))
+                    .map(String::from),
+            );
+        }
+        if incertain {
+            Recherche::Incertain
+        } else {
+            Recherche::Absent
+        }
+    }
+
+    /// Méthode `nom` (de `arite` arguments si donnée) dans `type_nom` et ses parents ;
+    /// `values()` et `valueOf(String)` sont implicites sur un enum.
+    pub fn chercher_methode(&self, type_nom: &str, nom: &str, arite: Option<usize>) -> Recherche {
+        self.chercher_dans_chaine(type_nom, &|t| {
+            let implicite = t.genre == Genre::Enum
+                && match nom {
+                    "values" => arite.is_none_or(|n| n == 0),
+                    "valueOf" => arite.is_none_or(|n| n == 1),
+                    _ => false,
+                };
+            implicite
+                || t.methodes
+                    .iter()
+                    .any(|m| m.nom == nom && arite.is_none_or(|n| m.accepte(n)))
+        })
+    }
+
+    /// Champ `nom` dans `type_nom` et ses parents.
+    pub fn chercher_champ(&self, type_nom: &str, nom: &str) -> Recherche {
+        self.chercher_dans_chaine(type_nom, &|t| t.champs.iter().any(|c| c.nom == nom))
     }
 
     /// Ajoute les types de `autre` ; en cas de nom déjà présent, le type déjà là l'emporte.
@@ -254,6 +332,94 @@ mod tests {
         assert!(client("com.google.gwt.user.client.Window"));
         assert!(client("com.google.gwt.user.client.Widget.Etat"));
         assert!(!client("com.google.gwt.dev.Compiler"));
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn REQ009_AC1_AC2_AC4_recherche_parents_arite_et_inconnu() {
+        let mut i = index_mini();
+        let w = "com.google.gwt.user.client.Widget";
+        assert_eq!(i.chercher_methode(w, "alert", None), Recherche::Trouve);
+        assert_eq!(i.chercher_methode(w, "size", Some(0)), Recherche::Trouve);
+        assert_eq!(i.chercher_methode(w, "absente", None), Recherche::Absent);
+        assert_eq!(i.chercher_champ(w, "nom"), Recherche::Trouve);
+        assert_eq!(i.chercher_champ(w, "zut"), Recherche::Absent);
+        // varargs : formater(String, Object...) accepte 1 argument ou plus, pas 0.
+        assert_eq!(
+            i.chercher_methode(w, "formater", Some(1)),
+            Recherche::Trouve
+        );
+        assert_eq!(
+            i.chercher_methode(w, "formater", Some(5)),
+            Recherche::Trouve
+        );
+        assert_eq!(
+            i.chercher_methode(w, "formater", Some(0)),
+            Recherche::Absent
+        );
+        let etat = format!("{w}.Etat");
+        assert_eq!(
+            i.chercher_methode(&etat, "values", Some(0)),
+            Recherche::Trouve
+        );
+        assert_eq!(
+            i.chercher_methode(&etat, "valueOf", Some(1)),
+            Recherche::Trouve
+        );
+        assert_eq!(
+            i.chercher_methode(&etat, "valueOf", Some(2)),
+            Recherche::Absent
+        );
+        assert_eq!(i.chercher_champ(&etat, "ACTIF"), Recherche::Trouve);
+        // Parent inconnu : incertain, sauf si trouvé avant.
+        let mut t = i.chercher("java.lang.Runnable").unwrap().clone();
+        t.nom = "x.Fils".into();
+        t.parent = Some("y.Inconnu".into());
+        t.methodes.clear();
+        i.types.insert(t.nom.clone(), t);
+        assert_eq!(
+            i.chercher_methode("x.Fils", "m", None),
+            Recherche::Incertain
+        );
+        assert_eq!(i.chercher_champ("x.Fils", "m"), Recherche::Incertain);
+        assert_eq!(
+            i.chercher_methode("z.Absent", "m", None),
+            Recherche::Incertain
+        );
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn REQ009_AC1_object_et_enum_implicites() {
+        let mut i = index_mini();
+        let mut o = i.chercher("java.lang.Object").unwrap().clone();
+        o.methodes.push(Methode {
+            nom: "toString".into(),
+            arite: 0,
+            varargs: false,
+            parametres: vec![],
+            retour: "java.lang.String".into(),
+        });
+        i.types.insert(o.nom.clone(), o);
+        let mut e = i.chercher("java.lang.Object").unwrap().clone();
+        e.nom = "java.lang.Enum".into();
+        e.methodes[0].nom = "ordinal".into();
+        i.types.insert(e.nom.clone(), e);
+        let w = "com.google.gwt.user.client.Widget";
+        assert_eq!(
+            i.chercher_methode(w, "toString", Some(0)),
+            Recherche::Trouve
+        );
+        let etat = format!("{w}.Etat");
+        assert_eq!(
+            i.chercher_methode(&etat, "ordinal", None),
+            Recherche::Trouve
+        );
+        assert_eq!(i.chercher_methode(w, "ordinal", None), Recherche::Absent);
+        assert_eq!(
+            i.chercher_methode("java.util.List", "toString", None),
+            Recherche::Trouve
+        );
     }
 
     #[test]

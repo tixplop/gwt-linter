@@ -2,7 +2,7 @@
 
 use super::parcourir;
 use super::portee::{Portee, Resolution};
-use crate::projet::{ContexteFichier, position};
+use crate::projet::ContexteFichier;
 use crate::rapport::{Diagnostic, Regle};
 use std::collections::HashSet;
 use tree_sitter::Node;
@@ -16,14 +16,8 @@ struct Etat<'c, 'a> {
 
 impl Etat<'_, '_> {
     fn signaler(&mut self, octet: usize, regle: Regle, message: String) {
-        let (ligne, colonne) = position(self.ctx.texte, octet);
-        self.diagnostics.push(Diagnostic {
-            fichier: self.ctx.chemin.to_string(),
-            ligne,
-            colonne,
-            regle,
-            message,
-        });
+        self.diagnostics
+            .push(self.ctx.diagnostic(octet, regle, message));
     }
 
     /// Vérifie un nom de type écrit à l'octet `debut`.
@@ -80,7 +74,7 @@ impl Etat<'_, '_> {
 }
 
 /// Segments d'une chaîne d'identifiants `a.b.C` ; `None` si ce n'est pas qu'une telle chaîne.
-fn aplatir<'t>(n: Node, src: &'t str) -> Option<Vec<&'t str>> {
+pub(super) fn aplatir<'t>(n: Node, src: &'t str) -> Option<Vec<&'t str>> {
     match n.kind() {
         "identifier" => Some(vec![n.utf8_text(src.as_bytes()).ok()?]),
         "field_access" => {
@@ -160,20 +154,24 @@ pub fn verifier(ctx: &ContexteFichier) -> Vec<Diagnostic> {
 
 #[cfg(test)]
 #[allow(non_snake_case)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::index::{Index, Origine};
     use crate::sources::{self, Contenu, Fichier};
     use std::path::PathBuf;
     use tree_sitter::Parser;
 
-    fn mini() -> Index {
+    pub(in crate::verif) fn mini() -> Index {
         let dossier = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mini-fork");
         Index::construire(&sources::lire(&dossier).unwrap(), Origine::Fork).unwrap()
     }
 
     /// Vérifie `texte` (paquet `com.acme.client`) avec le mini fork et les types du fichier.
-    fn verifier_dans(mut index: Index, texte: &str) -> Vec<(usize, usize, Regle, String)> {
+    pub(in crate::verif) fn verifier_dans(
+        verification: crate::projet::Verification,
+        mut index: Index,
+        texte: &str,
+    ) -> Vec<(usize, usize, Regle, String)> {
         let contenu = Contenu {
             fichiers: vec![
                 Fichier {
@@ -199,7 +197,7 @@ mod tests {
             arbre: &arbre,
             index: &index,
         };
-        let mut sortie: Vec<_> = verifier(&ctx)
+        let mut sortie: Vec<_> = verification(&ctx)
             .into_iter()
             .map(|d| (d.ligne, d.colonne, d.regle, d.message))
             .collect();
@@ -208,7 +206,11 @@ mod tests {
     }
 
     fn verifier_texte(texte: &str) -> Vec<(usize, usize, Regle, String)> {
-        verifier_dans(mini(), &format!("package com.acme.client;\n{texte}"))
+        verifier_dans(
+            verifier,
+            mini(),
+            &format!("package com.acme.client;\n{texte}"),
+        )
     }
 
     fn lignes(d: &[(usize, usize, Regle, String)]) -> Vec<usize> {
@@ -362,6 +364,7 @@ class A { com.google.gwt.dev.Compiler c; }",
         t.nom = "com.lib.Serveur".into();
         index.types.insert(t.nom.clone(), t);
         let d = verifier_dans(
+            verifier,
             index,
             "package com.acme.client;\nclass A { com.lib.Serveur s; }",
         );
