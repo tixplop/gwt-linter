@@ -57,3 +57,52 @@ fn REQ014_AC4_usage_valide_sort_en_0() {
     );
     assert_eq!(o.status.code(), Some(0));
 }
+
+const AIDE: &str = "Pour plus d'informations, lancez « gwt-fork-linter --help ».";
+
+fn verifie_francais(o: &Output, contient: &str) {
+    let e = String::from_utf8_lossy(&o.stderr).to_string();
+    assert_eq!(o.status.code(), Some(2), "{e}");
+    assert!(e.starts_with("erreur : "), "{e}");
+    assert!(e.contains(contient), "{e}");
+    assert!(e.contains(AIDE), "{e}");
+    for interdit in ["error:", "Usage:", "For more information", "tip:"] {
+        assert!(!e.contains(interdit), "{e}");
+    }
+}
+
+#[test]
+fn REQ014_AC6_option_inconnue() {
+    verifie_francais(
+        &run("fr-inconnue", &["--fork", ".", "--nimporte"]),
+        "--nimporte",
+    );
+}
+
+#[test]
+fn REQ014_AC6_fork_manquant() {
+    verifie_francais(&run("fr-fork", &[]), "--fork");
+}
+
+#[test]
+fn REQ014_AC6_format_invalide() {
+    verifie_francais(
+        &run("fr-format", &["--fork", ".", "--format", "xml"]),
+        "xml",
+    );
+}
+
+#[test]
+fn REQ014_AC6_option_sans_valeur() {
+    verifie_francais(&run("fr-sansvaleur", &["--fork"]), "--fork");
+}
+
+#[test]
+fn REQ014_AC6_aide_et_version_inchanges() {
+    let o = run("fr-aide", &["--help"]);
+    assert_eq!(o.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&o.stdout).contains("--fork"));
+    let o = run("fr-version", &["--version"]);
+    assert_eq!(o.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&o.stdout).contains("gwt-fork-linter"));
+}
