@@ -255,8 +255,15 @@ mod tests {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let motif = ["Command", "::new"].concat();
         let reseau = ["std::", "net"].concat();
-        for e in std::fs::read_dir(src).unwrap() {
-            let texte = std::fs::read_to_string(e.unwrap().path()).unwrap();
+        let mut fichiers = vec![src];
+        while let Some(chemin) = fichiers.pop() {
+            if chemin.is_dir() {
+                for e in std::fs::read_dir(chemin).unwrap() {
+                    fichiers.push(e.unwrap().path());
+                }
+                continue;
+            }
+            let texte = std::fs::read_to_string(chemin).unwrap();
             // Le code de test de ce module cite les motifs : on ne lit que le code avant `mod tests`.
             let code = texte.split("#[cfg(test)]").next().unwrap();
             if code.contains(&motif) || code.contains(&reseau) {

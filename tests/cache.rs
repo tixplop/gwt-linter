@@ -34,12 +34,17 @@ fn mini_copie(d: &Path) -> PathBuf {
 }
 
 fn lancer(d: &Path, fork: &Path, libs: &[&Path]) -> Output {
+    // Projet vide : le fork copié dans `d` ne doit pas être analysé comme un projet.
+    let projet = d.join("projet");
+    std::fs::create_dir_all(&projet).unwrap();
     let mut c = Command::new(env!("CARGO_BIN_EXE_gwt-fork-linter"));
     c.arg("--fork")
         .arg(fork)
         .arg("--cache-dir")
         .arg(d.join("cache"))
         .arg("--verbose")
+        .arg("--project")
+        .arg(&projet)
         .current_dir(d);
     for l in libs {
         c.arg("--lib").arg(l);

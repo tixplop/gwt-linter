@@ -7,3 +7,4 @@ pub mod index;
 pub mod projet;
 pub mod rapport;
 pub mod sources;
+pub mod verif;

@@ -4,6 +4,7 @@ use crate::gwtxml::{deduire_paquet, est_client};
 use crate::index::{Index, Origine};
 use crate::rapport::{Diagnostic, Rapport, Regle};
 use crate::sources::{self, Contenu};
+use crate::verif;
 use rayon::prelude::*;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -20,7 +21,7 @@ pub struct ContexteFichier<'a> {
 pub type Verification = fn(&ContexteFichier) -> Vec<Diagnostic>;
 
 /// Vérifications appliquées à chaque fichier client.
-pub const VERIFICATIONS: &[Verification] = &[];
+pub const VERIFICATIONS: &[Verification] = &[verif::types::verifier];
 
 /// Position (ligne, colonne, à partir de 1, en caractères) d'un octet du texte.
 pub fn position(texte: &str, octet: usize) -> (usize, usize) {

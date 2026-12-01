@@ -61,6 +61,37 @@ pub fn extraire(texte: &str, origine: Origine, existe: &dyn Fn(&str) -> bool) ->
     }
 }
 
+/// Nom qualifié d'un membre `nom` de `pere` (paquet ou type) ; `pere` vide : `nom` seul.
+pub fn qualifier(pere: &str, nom: &str) -> String {
+    if pere.is_empty() {
+        nom.to_string()
+    } else {
+        format!("{pere}.{nom}")
+    }
+}
+
+/// Un `import` lu : nom (sans `*`), statique ou non, avec `*` ou non, et position du nom.
+pub struct ImportLu {
+    pub nom: String,
+    pub statique: bool,
+    pub joker: bool,
+    pub debut: usize,
+}
+
+pub fn lire_import(n: Node, src: &[u8]) -> Option<ImportLu> {
+    let nom = n
+        .named_children(&mut n.walk())
+        .find(|c| matches!(c.kind(), "identifier" | "scoped_identifier"))?;
+    Some(ImportLu {
+        nom: nom.utf8_text(src).unwrap_or("").to_string(),
+        statique: n.children(&mut n.walk()).any(|c| c.kind() == "static"),
+        joker: n
+            .named_children(&mut n.walk())
+            .any(|c| c.kind() == "asterisk"),
+        debut: nom.start_byte(),
+    })
+}
+
 fn genre(kind: &str) -> Option<Genre> {
     Some(match kind {
         "class_declaration" => Genre::Classe,
@@ -97,35 +128,17 @@ impl Contexte<'_> {
     }
 
     fn importer(&mut self, n: Node) {
-        let Some(nom) = n
-            .named_children(&mut n.walk())
-            .find(|c| matches!(c.kind(), "identifier" | "scoped_identifier"))
-            .map(|c| self.texte(c).to_string())
-        else {
+        let Some(i) = lire_import(n, self.src) else {
             return;
         };
-        let statique = self
-            .texte(n)
-            .trim_start_matches("import")
-            .trim_start()
-            .starts_with("static");
-        if statique {
-            return;
-        }
-        if n.named_children(&mut n.walk())
-            .any(|c| c.kind() == "asterisk")
-        {
-            self.jokers.push(nom);
-        } else if let Some((_, simple)) = nom.rsplit_once('.') {
-            self.imports.insert(simple.to_string(), nom);
-        }
-    }
-
-    fn qualifier(&self, pere: &str, nom: &str) -> String {
-        if pere.is_empty() {
-            nom.to_string()
-        } else {
-            format!("{pere}.{nom}")
+        match (i.statique, i.joker) {
+            (true, _) => {}
+            (false, true) => self.jokers.push(i.nom),
+            (false, false) => {
+                if let Some((_, simple)) = i.nom.rsplit_once('.') {
+                    self.imports.insert(simple.to_string(), i.nom);
+                }
+            }
         }
     }
 
@@ -133,7 +146,7 @@ impl Contexte<'_> {
         if genre(n.kind()).is_none() {
             return;
         }
-        let q = self.qualifier(pere, &self.nom_de(n));
+        let q = qualifier(pere, &self.nom_de(n));
         self.declares.insert(q.clone());
         if let Some(corps) = n.child_by_field_name("body") {
             for m in membres(corps) {
@@ -171,7 +184,7 @@ impl Contexte<'_> {
         if let Some(q) = self.imports.get(nom) {
             return q.clone();
         }
-        let local = self.qualifier(&self.paquet, nom);
+        let local = qualifier(&self.paquet, nom);
         if self.declares.contains(&local) || (self.existe)(&local) {
             return local;
         }
@@ -283,7 +296,7 @@ impl Contexte<'_> {
             .last()
             .cloned()
             .unwrap_or_else(|| self.paquet.clone());
-        let nom = self.qualifier(&pere, &nom_simple);
+        let nom = qualifier(&pere, &nom_simple);
         let mut portee = englobants.to_vec();
         portee.push(nom.clone());
         let (parametres_type, tvars) = self.variables(n, &portee, heritees);
@@ -347,7 +360,7 @@ impl Contexte<'_> {
                     type_champ: nom.clone(),
                 }),
                 k if self::genre(k).is_some() => {
-                    imbriques.push(self.qualifier(&nom, &self.nom_de(m)));
+                    imbriques.push(qualifier(&nom, &self.nom_de(m)));
                 }
                 _ => {}
             }
