@@ -16,6 +16,8 @@ pub struct Regle {
     pub super_source: bool,
     pub includes: Vec<String>,
     pub excludes: Vec<String>,
+    /// Position (ligne, colonne, à partir de 1) de l'élément ; `None` pour le `client` implicite.
+    pub position: Option<(usize, usize)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,7 +98,9 @@ pub fn lire_module(chemin: &str, texte: &str, paquets: &HashSet<String>) -> Resu
                         _ => {}
                     }
                 }
+                let pos = doc.text_pos_at(n.range().start);
                 module.regles.push(Regle {
+                    position: Some((pos.row as usize, pos.col as usize)),
                     chemin: n
                         .attribute("path")
                         .unwrap_or("")
@@ -116,6 +120,7 @@ pub fn lire_module(chemin: &str, texte: &str, paquets: &HashSet<String>) -> Resu
             super_source: false,
             includes: Vec::new(),
             excludes: Vec::new(),
+            position: None,
         });
     }
     Ok(module)
@@ -187,49 +192,53 @@ fn filtres_ok(regle: &Regle, relatif: &str) -> bool {
         && !regle.excludes.iter().any(|m| motif_ant(m, relatif))
 }
 
-/// Le fichier `chemin` (relatif à la source), qui déclare `paquet_declare`, est-il du code client ?
+/// Une seule règle `regle` du `module` couvre-t-elle le fichier `chemin` (relatif à la source),
+/// qui déclare `paquet_declare`, filtres compris ?
 /// Une `source` s'applique d'après le paquet déclaré ; une `super-source` d'après l'emplacement du fichier.
-pub fn est_client(modules: &[Module], chemin: &str, paquet_declare: &str) -> Option<Client> {
+pub fn couvre(module: &Module, regle: &Regle, chemin: &str, paquet_declare: &str) -> bool {
+    if regle.super_source {
+        let racine = [module.dossier.as_str(), regle.chemin.as_str()]
+            .iter()
+            .filter(|s| !s.is_empty())
+            .copied()
+            .collect::<Vec<_>>()
+            .join("/");
+        return apres_racine(chemin, &racine).is_some_and(|relatif| filtres_ok(regle, relatif));
+    }
     let nom = chemin.rsplit('/').next().unwrap_or(chemin);
+    let racine = [module.paquet.as_str(), &regle.chemin.replace('/', ".")]
+        .iter()
+        .filter(|s| !s.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join(".");
+    let reste = if racine.is_empty() {
+        Some(paquet_declare)
+    } else if paquet_declare == racine {
+        Some("")
+    } else {
+        paquet_declare.strip_prefix(&format!("{racine}."))
+    };
+    reste.is_some_and(|reste| {
+        let relatif = if reste.is_empty() {
+            nom.to_string()
+        } else {
+            format!("{}/{nom}", reste.replace('.', "/"))
+        };
+        filtres_ok(regle, &relatif)
+    })
+}
+
+/// Le fichier `chemin`, qui déclare `paquet_declare`, est-il du code client ?
+pub fn est_client(modules: &[Module], chemin: &str, paquet_declare: &str) -> Option<Client> {
     let mut resultat = None;
     for module in modules {
         for regle in &module.regles {
-            if regle.super_source {
-                let racine = [module.dossier.as_str(), regle.chemin.as_str()]
-                    .iter()
-                    .filter(|s| !s.is_empty())
-                    .copied()
-                    .collect::<Vec<_>>()
-                    .join("/");
-                if let Some(relatif) = apres_racine(chemin, &racine)
-                    && filtres_ok(regle, relatif)
-                {
+            if couvre(module, regle, chemin, paquet_declare) {
+                if regle.super_source {
                     return Some(Client::SuperSource);
                 }
-            } else {
-                let racine = [module.paquet.as_str(), &regle.chemin.replace('/', ".")]
-                    .iter()
-                    .filter(|s| !s.is_empty())
-                    .copied()
-                    .collect::<Vec<_>>()
-                    .join(".");
-                let reste = if racine.is_empty() {
-                    Some(paquet_declare)
-                } else if paquet_declare == racine {
-                    Some("")
-                } else {
-                    paquet_declare.strip_prefix(&format!("{racine}."))
-                };
-                if let Some(reste) = reste {
-                    let relatif = if reste.is_empty() {
-                        nom.to_string()
-                    } else {
-                        format!("{}/{nom}", reste.replace('.', "/"))
-                    };
-                    if filtres_ok(regle, &relatif) {
-                        resultat = Some(Client::Source);
-                    }
-                }
+                resultat = Some(Client::Source);
             }
         }
     }
@@ -308,6 +317,38 @@ mod tests {
             Some(Client::Source)
         );
         assert_eq!(c("com/acme/server/Dao.java", "com.acme.server"), None);
+    }
+
+    #[test]
+    fn REQ021_AC1_AC2_AC3_couvre_une_regle_seule() {
+        let m = module(
+            r#"<module><source path="partage"/>
+               <super-source path="trad"/>
+               <source path="filtre" includes="a/*.java" excludes="**/Skip.java"/></module>"#,
+        );
+        assert_eq!(m.regles[0].position, Some((1, 9)));
+        assert_eq!(m.regles[1].position, Some((2, 16)));
+        let (src, sup, fil) = (&m.regles[0], &m.regles[1], &m.regles[2]);
+        // AC1 : source d'après le paquet déclaré, sous-paquets compris.
+        assert!(couvre(&m, src, "x/P.java", "com.acme.partage"));
+        assert!(couvre(&m, src, "x/P.java", "com.acme.partage.sous"));
+        assert!(!couvre(&m, src, "x/P.java", "com.acme.autre"));
+        assert!(!couvre(&m, src, "x/P.java", "com.acme.partagexx"));
+        // AC2 : super-source d'après l'emplacement.
+        assert!(couvre(
+            &m,
+            sup,
+            "com/acme/trad/java/lang/S.java",
+            "java.lang"
+        ));
+        assert!(!couvre(&m, sup, "com/acme/autre/S.java", "java.lang"));
+        // AC3 : filtres.
+        assert!(couvre(&m, fil, "x/B.java", "com.acme.filtre.a"));
+        assert!(!couvre(&m, fil, "x/B.java", "com.acme.filtre.b"));
+        assert!(!couvre(&m, fil, "x/Skip.java", "com.acme.filtre.a"));
+        // Le client implicite n'a pas de position.
+        let implicite = module(r#"<module/>"#);
+        assert_eq!(implicite.regles[0].position, None);
     }
 
     #[test]

@@ -36,10 +36,13 @@ pub enum Regle {
     ModuleIntrouvable,
     FichierNonAnalysable,
     AucunModuleEntree,
+    SourceVide,
+    EntryPointIntrouvable,
+    HeritageCyclique,
 }
 
 impl Regle {
-    pub const TOUTES: [Regle; 14] = [
+    pub const TOUTES: [Regle; 17] = [
         Regle::TypeIndisponible,
         Regle::TypeNonClient,
         Regle::MethodeAbsente,
@@ -54,6 +57,9 @@ impl Regle {
         Regle::ModuleIntrouvable,
         Regle::FichierNonAnalysable,
         Regle::AucunModuleEntree,
+        Regle::SourceVide,
+        Regle::EntryPointIntrouvable,
+        Regle::HeritageCyclique,
     ];
 
     pub fn identifiant(self) -> &'static str {
@@ -72,14 +78,20 @@ impl Regle {
             Regle::ModuleIntrouvable => "module-introuvable",
             Regle::FichierNonAnalysable => "fichier-non-analysable",
             Regle::AucunModuleEntree => "aucun-module-entree",
+            Regle::SourceVide => "source-vide",
+            Regle::EntryPointIntrouvable => "entry-point-introuvable",
+            Regle::HeritageCyclique => "heritage-cyclique",
         }
     }
 
     pub fn niveau(self) -> Niveau {
         match self {
-            Regle::ModuleIntrouvable | Regle::FichierNonAnalysable | Regle::AucunModuleEntree => {
-                Niveau::Avertissement
-            }
+            Regle::ModuleIntrouvable
+            | Regle::FichierNonAnalysable
+            | Regle::AucunModuleEntree
+            | Regle::SourceVide
+            | Regle::EntryPointIntrouvable
+            | Regle::HeritageCyclique => Niveau::Avertissement,
             _ => Niveau::Erreur,
         }
     }
@@ -251,6 +263,9 @@ mod tests {
             ("module-introuvable", Niveau::Avertissement),
             ("fichier-non-analysable", Niveau::Avertissement),
             ("aucun-module-entree", Niveau::Avertissement),
+            ("source-vide", Niveau::Avertissement),
+            ("entry-point-introuvable", Niveau::Avertissement),
+            ("heritage-cyclique", Niveau::Avertissement),
         ];
         let obtenu: Vec<_> = Regle::TOUTES
             .iter()

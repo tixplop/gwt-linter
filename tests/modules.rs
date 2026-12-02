@@ -279,3 +279,119 @@ fn REQ020_AC5_option_module_remplace_les_modules_d_entree() {
         "erreur : module introuvable : com.acme.Absent\n"
     );
 }
+
+const AVERT_PARTAGE: &str =
+    "com/acme/App.gwt.xml:4:3: avertissement [source-vide] chemin client vide : partage\n";
+
+#[test]
+fn REQ021_AC1_AC4_source_vide_avertissement_sans_changer_le_code_retour() {
+    let racine = base("source-vide");
+    ecrire(
+        &racine,
+        "projet/com/acme/App.gwt.xml",
+        &module(&[], &format!("{ENTREE}  <source path=\"partage\"/>\n")),
+    );
+    ecrire(
+        &racine,
+        "projet/com/acme/client/App.java",
+        "package com.acme.client;\n\npublic class App {}\n",
+    );
+    // Un fichier du mauvais paquet ne compte pas.
+    ecrire(
+        &racine,
+        "projet/com/acme/autre/X.java",
+        "package com.acme.autre;\n\npublic class X {}\n",
+    );
+    let o = lancer(&racine, &[]);
+    assert_eq!(
+        texte(&o),
+        format!("{AVERT_PARTAGE}0 erreur(s), 1 avertissement(s)\n")
+    );
+    assert_eq!(o.status.code(), Some(0));
+    let json = texte(&lancer(&racine, &["--format", "json"]));
+    assert!(json.contains("\"regle\":\"source-vide\""), "{json}");
+    assert!(
+        json.contains("\"fichier\":\"com/acme/App.gwt.xml\""),
+        "{json}"
+    );
+    assert!(json.contains("chemin client vide : partage"), "{json}");
+    assert_eq!(
+        lancer(&racine, &["--format", "json"]).status.code(),
+        Some(0)
+    );
+    // Un fichier du projet dans le chemin suffit, y compris un fichier non UTF-8.
+    let p = racine.join("projet/com/acme/partage/Y.java");
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(&p, b"package com.acme.partage;\n// \xff\n").unwrap();
+    assert!(!texte(&lancer(&racine, &[])).contains("source-vide"));
+    // Avec un fichier donné, la règle n'est pas émise.
+    std::fs::remove_file(&p).unwrap();
+    let f = racine.join("projet/com/acme/client/App.java");
+    assert!(!texte(&lancer(&racine, &[f.to_str().unwrap()])).contains("source-vide"));
+    // Une erreur garde le code 1 avec l'avertissement.
+    vue(&racine, "java.lang.Integer", "Integer");
+    let o = lancer(&racine, &[]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(texte(&o).contains("[source-vide]"), "{}", texte(&o));
+}
+
+#[test]
+fn REQ021_AC2_super_source_vide() {
+    let racine = base("super-source-vide");
+    ecrire(
+        &racine,
+        "projet/com/acme/App.gwt.xml",
+        &module(&[], &format!("{ENTREE}  <super-source path=\"trad\"/>\n")),
+    );
+    ecrire(
+        &racine,
+        "projet/com/acme/client/App.java",
+        "package com.acme.client;\n\npublic class App {}\n",
+    );
+    let o = lancer(&racine, &[]);
+    assert_eq!(
+        texte(&o),
+        "com/acme/App.gwt.xml:4:3: avertissement [source-vide] chemin client vide : trad\n0 erreur(s), 1 avertissement(s)\n"
+    );
+    ecrire(
+        &racine,
+        "projet/com/acme/trad/java/lang/Foo.java",
+        "package java.lang;\n\npublic class Foo {}\n",
+    );
+    assert_eq!(texte(&lancer(&racine, &[])), RIEN);
+}
+
+#[test]
+fn REQ021_AC3_filtres_source_vide() {
+    let racine = base("filtres-vide");
+    ecrire(
+        &racine,
+        "projet/com/acme/App.gwt.xml",
+        &module(
+            &[],
+            &format!(
+                "{ENTREE}  <source path=\"partage\"><exclude name=\"**/Prive*.java\"/></source>\n"
+            ),
+        ),
+    );
+    ecrire(
+        &racine,
+        "projet/com/acme/client/App.java",
+        "package com.acme.client;\n\npublic class App {}\n",
+    );
+    ecrire(
+        &racine,
+        "projet/com/acme/partage/Prive.java",
+        "package com.acme.partage;\n\npublic class Prive {}\n",
+    );
+    assert_eq!(
+        texte(&lancer(&racine, &[])),
+        format!("{AVERT_PARTAGE}0 erreur(s), 1 avertissement(s)\n")
+    );
+    ecrire(
+        &racine,
+        "projet/com/acme/partage/Public.java",
+        "package com.acme.partage;\n\npublic class Public {}\n",
+    );
+    assert_eq!(texte(&lancer(&racine, &[])), RIEN);
+}

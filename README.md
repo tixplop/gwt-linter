@@ -149,6 +149,9 @@ Avertissements (ne changent pas le code retour) :
 - `module-introuvable` : module hérité absent.
 - `fichier-non-analysable` : fichier non UTF-8.
 - `aucun-module-entree` : aucun module du projet ne déclare d'`<entry-point>` : tous les modules comptent comme code client (fichier `.`, ligne 1) ; non émis si des fichiers sont donnés.
+- `source-vide` : un `<source path="…"/>` ou `<super-source path="…"/>` d'un `.gwt.xml` du projet ne couvre aucun fichier `.java` du projet, filtres `include` / `exclude` compris (message « chemin client vide : <path> », à la position de l'élément) ; non émis si des fichiers sont donnés. Le chemin `client` implicite n'est pas vérifié.
+- `entry-point-introuvable` : classe d'un `<entry-point>` introuvable dans le projet.
+- `heritage-cyclique` : modules qui s'héritent en cercle.
 
 ### Modules d'entrée et code client
 

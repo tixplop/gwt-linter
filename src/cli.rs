@@ -64,6 +64,9 @@ Règles :
     module-introuvable       module hérité absent
     fichier-non-analysable   fichier non UTF-8
     aucun-module-entree      aucun <entry-point> : tous les modules comptent comme code client
+    source-vide              chemin client (source, super-source) sans aucun fichier Java
+    entry-point-introuvable  classe d'un <entry-point> introuvable dans le projet
+    heritage-cyclique        modules qui s'héritent en cercle
 ";
 
 /// Vérifie le code client GWT d'un projet contre le fork GWT.

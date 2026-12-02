@@ -104,6 +104,8 @@ pub struct Construit {
     pub paquets: HashSet<String>,
     /// Chemin de chaque fichier Java avec les modules du projet dont un chemin client le couvre.
     pub fichiers_modules: Vec<(String, Vec<String>)>,
+    /// Chemin de chaque fichier Java lisible avec le paquet qu'il déclare.
+    pub paquets_fichiers: Vec<(String, String)>,
 }
 
 impl Index {
@@ -306,6 +308,7 @@ impl Index {
             index.modules.insert(m.nom(), m.inherits.clone());
         }
         let mut fichiers_modules = Vec::new();
+        let mut paquets_fichiers = Vec::new();
         // Parallèle : même raison (REQ-016).
         let analyses: Vec<_> = javas
             .par_iter()
@@ -344,6 +347,7 @@ impl Index {
                     }
                 }
             }
+            paquets_fichiers.push((f.chemin.clone(), d.paquet));
             fichiers_modules.push((f.chemin.clone(), couvrants));
         }
         Ok(Construit {
@@ -351,6 +355,7 @@ impl Index {
             modules,
             paquets,
             fichiers_modules,
+            paquets_fichiers,
         })
     }
 }

@@ -1,6 +1,6 @@
 //! Analyse d'un projet : fichiers clients, vérifications, avertissements.
 
-use crate::gwtxml::{atteints, deduire_paquet, est_client};
+use crate::gwtxml::{Module, atteints, couvre, deduire_paquet, est_client};
 use crate::index::{Index, Origine};
 use crate::rapport::{Diagnostic, Rapport, Regle};
 use crate::sources::{self, Contenu};
@@ -196,20 +196,20 @@ pub fn analyser(
     }
 
     if limite.is_none() {
-        for m in &construit.modules {
-            let chemin = format!("{}{}.gwt.xml", dossier_prefixe(&m.dossier), m.nom_court);
-            for (nom, (l, c)) in m.inherits.iter().zip(&m.positions_inherits) {
-                if !modules_connus.contains(nom) {
-                    diagnostics.push(Diagnostic {
-                        fichier: chemin.clone(),
-                        ligne: *l,
-                        colonne: *c,
-                        regle: Regle::ModuleIntrouvable,
-                        message: format!("module hérité introuvable : {nom}"),
-                    });
-                }
-            }
+        let mut fichiers_java: Vec<(&str, String)> = construit
+            .paquets_fichiers
+            .iter()
+            .map(|(c, p)| (c.as_str(), p.clone()))
+            .collect();
+        for chemin in contenu.illisibles.iter().filter(|c| c.ends_with(".java")) {
+            let dossier = chemin.rsplit_once('/').map_or("", |(d, _)| d);
+            fichiers_java.push((chemin, deduire_paquet(dossier, &construit.paquets)));
         }
+        diagnostics.extend(avertissements_gwt_xml(
+            &construit.modules,
+            &modules_connus,
+            &fichiers_java,
+        ));
     }
 
     for chemin in contenu.illisibles.iter().filter(|c| c.ends_with(".java")) {
@@ -238,6 +238,46 @@ pub fn analyser(
         .collect();
     diagnostics.extend(analyses.into_iter().flatten());
     Ok(Rapport::nouveau(diagnostics))
+}
+
+/// Avertissements portant sur les `.gwt.xml` du projet : `module-introuvable`, `source-vide`.
+/// `fichiers_java` : chemin et paquet (déclaré ou déduit) de chaque `.java` du projet.
+fn avertissements_gwt_xml(
+    modules: &[Module],
+    modules_connus: &HashSet<String>,
+    fichiers_java: &[(&str, String)],
+) -> Vec<Diagnostic> {
+    let mut diagnostics = Vec::new();
+    for m in modules {
+        let chemin = format!("{}{}.gwt.xml", dossier_prefixe(&m.dossier), m.nom_court);
+        let avertissement = |(ligne, colonne), regle, message| Diagnostic {
+            fichier: chemin.clone(),
+            ligne,
+            colonne,
+            regle,
+            message,
+        };
+        for (nom, pos) in m.inherits.iter().zip(&m.positions_inherits) {
+            if !modules_connus.contains(nom) {
+                diagnostics.push(avertissement(
+                    *pos,
+                    Regle::ModuleIntrouvable,
+                    format!("module hérité introuvable : {nom}"),
+                ));
+            }
+        }
+        for r in &m.regles {
+            let Some(pos) = r.position else { continue };
+            if !fichiers_java.iter().any(|(c, p)| couvre(m, r, c, p)) {
+                diagnostics.push(avertissement(
+                    pos,
+                    Regle::SourceVide,
+                    format!("chemin client vide : {}", r.chemin),
+                ));
+            }
+        }
+    }
+    diagnostics
 }
 
 fn dossier_prefixe(dossier: &str) -> String {
