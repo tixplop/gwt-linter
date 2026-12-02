@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 /// Format courant de l'index mis en cache.
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 
 /// (chemin relatif, taille, date de modification en nanosecondes) d'un fichier.
 type Empreinte = Vec<(String, u64, u64)>;
@@ -206,5 +206,18 @@ mod tests {
             lire_entree(&fichier).unwrap().version,
             env!("CARGO_PKG_VERSION")
         );
+
+        let ancien = Entree {
+            version: env!("CARGO_PKG_VERSION").into(),
+            format: FORMAT - 1,
+            empreinte: lire_entree(&fichier).unwrap().empreinte,
+            index: Index::default(),
+        };
+        ecrire_entree(&fichier, &ancien).unwrap();
+        assert_eq!(
+            charger(&src, Origine::Fork, &cache, false).unwrap(),
+            attendu
+        );
+        assert_eq!(lire_entree(&fichier).unwrap().format, FORMAT);
     }
 }

@@ -1,7 +1,9 @@
 //! Extraction tree-sitter des déclarations d'un fichier Java.
 
 use crate::index::{Champ, Genre, INCONNU, Methode, Origine, Type};
-use std::collections::{HashMap, HashSet};
+use crate::verif::portee::noms_declares;
+use crate::verif::{a_gwt_incompatible, est_type, variables_de_type};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use tree_sitter::{Node, Parser};
 
 const OBJET: &str = "java.lang.Object";
@@ -16,6 +18,20 @@ pub struct Declarations {
 /// Extrait les déclarations de `texte`. `existe` dit si un nom qualifié est un type connu de la
 /// même source : sans lui, un nom simple qui n'est ni importé ni déclaré dans le fichier reste inconnu.
 pub fn extraire(texte: &str, origine: Origine, existe: &dyn Fn(&str) -> bool) -> Declarations {
+    extraire_selon(texte, origine, existe, true)
+}
+
+/// Comme `extraire`, sans les références : pour la première passe, qui ne sert qu'aux noms.
+pub fn extraire_noms(texte: &str, origine: Origine) -> Declarations {
+    extraire_selon(texte, origine, &|_| false, false)
+}
+
+fn extraire_selon(
+    texte: &str,
+    origine: Origine,
+    existe: &dyn Fn(&str) -> bool,
+    avec_references: bool,
+) -> Declarations {
     let mut parser = Parser::new();
     parser
         .set_language(&tree_sitter_java::LANGUAGE.into())
@@ -33,6 +49,8 @@ pub fn extraire(texte: &str, origine: Origine, existe: &dyn Fn(&str) -> bool) ->
         declares: HashSet::new(),
         existe,
         types: Vec::new(),
+        locaux: HashSet::new(),
+        variables: HashSet::new(),
     };
     let mut cursor = racine.walk();
     for n in racine.named_children(&mut cursor) {
@@ -54,6 +72,19 @@ pub fn extraire(texte: &str, origine: Origine, existe: &dyn Fn(&str) -> bool) ->
     }
     for n in racine.named_children(&mut cursor) {
         ctx.declarer(n, &[], &HashMap::new());
+    }
+    if !avec_references {
+        return Declarations {
+            paquet: ctx.paquet,
+            types: ctx.types,
+        };
+    }
+    ctx.classes_locales(racine);
+    ctx.variables = noms_declares(racine, texte).1;
+    let mut references = BTreeSet::new();
+    ctx.references(racine, &mut Vec::new(), &mut Vec::new(), &mut references);
+    for t in &mut ctx.types {
+        t.references = references.iter().cloned().collect();
     }
     Declarations {
         paquet: ctx.paquet,
@@ -114,11 +145,19 @@ struct Contexte<'a> {
     declares: HashSet<String>,
     existe: &'a dyn Fn(&str) -> bool,
     types: Vec<Type>,
+    /// Noms des classes locales du fichier (masquent les types du même nom).
+    locaux: HashSet<String>,
+    /// Noms de variables, paramètres et champs du fichier (masquent un qualificatif).
+    variables: HashSet<String>,
 }
 
 impl Contexte<'_> {
     fn texte(&self, n: Node) -> &str {
         n.utf8_text(self.src).unwrap_or("")
+    }
+
+    fn texte_src(&self) -> &str {
+        std::str::from_utf8(self.src).unwrap_or("")
     }
 
     fn nom_de(&self, n: Node) -> String {
@@ -157,11 +196,22 @@ impl Contexte<'_> {
 
     /// Résout un nom de type ; `portee` : types englobants (le plus externe d'abord).
     fn resoudre(&self, nom: &str, portee: &[String], tvars: &HashMap<String, String>) -> String {
+        self.resoudre_selon(nom, portee, tvars, false)
+    }
+
+    /// Comme `resoudre`, mais `certain` refuse les imports `*` et `java.lang` (REQ-025).
+    fn resoudre_selon(
+        &self,
+        nom: &str,
+        portee: &[String],
+        tvars: &HashMap<String, String>,
+        certain: bool,
+    ) -> String {
         if let Some(e) = tvars.get(nom) {
             return e.clone();
         }
         if let Some((tete, reste)) = nom.split_once('.') {
-            let t = self.resoudre(tete, portee, tvars);
+            let t = self.resoudre_selon(tete, portee, tvars, certain);
             if t != INCONNU {
                 return format!("{t}.{reste}");
             }
@@ -188,6 +238,9 @@ impl Contexte<'_> {
         if self.declares.contains(&local) || (self.existe)(&local) {
             return local;
         }
+        if certain {
+            return INCONNU.to_string();
+        }
         let candidats: Vec<String> = self
             .jokers
             .iter()
@@ -200,6 +253,152 @@ impl Contexte<'_> {
             [un] => un.clone(),
             _ => INCONNU.to_string(),
         }
+    }
+
+    /// Collecte les classes locales (types déclarés ailleurs que dans un type ou au premier niveau).
+    fn classes_locales(&mut self, n: Node) {
+        if est_type(n.kind())
+            && n.parent().is_some_and(|p| {
+                !matches!(
+                    p.kind(),
+                    "program"
+                        | "class_body"
+                        | "interface_body"
+                        | "enum_body"
+                        | "enum_body_declarations"
+                        | "annotation_type_body"
+                )
+            })
+        {
+            let nom = self.nom_de(n);
+            self.locaux.insert(nom);
+        }
+        for c in n.named_children(&mut n.walk()) {
+            self.classes_locales(c);
+        }
+    }
+
+    /// Types référencés avec certitude (REQ-025) dans `n` : `portee` = types englobants, `tvars` =
+    /// variables de type en vigueur. Saute commentaires, chaînes, annotations, `@GwtIncompatible`.
+    fn references(
+        &self,
+        n: Node,
+        portee: &mut Vec<String>,
+        tvars: &mut Vec<String>,
+        sortie: &mut BTreeSet<String>,
+    ) {
+        if matches!(
+            n.kind(),
+            "line_comment"
+                | "block_comment"
+                | "string_literal"
+                | "character_literal"
+                | "annotation"
+                | "marker_annotation"
+                | "import_declaration"
+                | "package_declaration"
+        ) || a_gwt_incompatible(n, self.texte_src())
+        {
+            return;
+        }
+        let nouvelles = if matches!(
+            n.kind(),
+            "class_declaration"
+                | "interface_declaration"
+                | "record_declaration"
+                | "method_declaration"
+                | "constructor_declaration"
+        ) {
+            variables_de_type(n, self.texte_src())
+        } else {
+            Vec::new()
+        };
+        let pousse = nouvelles.len();
+        tvars.extend(nouvelles);
+        let englobant = genre(n.kind()).is_some();
+        if englobant {
+            let pere = portee.last().map_or(self.paquet.as_str(), String::as_str);
+            let q = qualifier(pere, &self.nom_de(n));
+            portee.push(q);
+        }
+        match n.kind() {
+            "type_identifier" | "scoped_type_identifier" => {
+                let ecrit: String = self.texte(n).split_whitespace().collect();
+                let tete = ecrit.split('.').next().unwrap_or("");
+                if !tvars.iter().any(|v| v == tete) && !self.locaux.contains(tete) {
+                    self.retenir(&ecrit, portee, sortie);
+                }
+                if n.kind() == "scoped_type_identifier" {
+                    return self.fin_references(englobant, pousse, portee, tvars);
+                }
+            }
+            "method_invocation" | "field_access" => {
+                if let Some(chaine) = n.child_by_field_name("object").and_then(|o| self.chaine(o)) {
+                    self.qualificatif(&chaine, portee, tvars, sortie);
+                }
+            }
+            _ => {}
+        }
+        for c in n.named_children(&mut n.walk()) {
+            self.references(c, portee, tvars, sortie);
+        }
+        self.fin_references(englobant, pousse, portee, tvars);
+    }
+
+    fn fin_references(
+        &self,
+        englobant: bool,
+        pousse: usize,
+        portee: &mut Vec<String>,
+        tvars: &mut Vec<String>,
+    ) {
+        if englobant {
+            portee.pop();
+        }
+        tvars.truncate(tvars.len() - pousse);
+    }
+
+    fn retenir(&self, nom: &str, portee: &[String], sortie: &mut BTreeSet<String>) {
+        let q = self.resoudre_selon(nom, portee, &HashMap::new(), true);
+        if q != INCONNU {
+            sortie.insert(q);
+        }
+    }
+
+    /// Segments d'un nom pointé (`a.b.C`) ; `None` si `n` n'est pas une suite d'identifiants.
+    fn chaine(&self, n: Node) -> Option<Vec<String>> {
+        match n.kind() {
+            "identifier" => Some(vec![self.texte(n).to_string()]),
+            "field_access" => {
+                let mut segments = self.chaine(n.child_by_field_name("object")?)?;
+                segments.push(self.texte(n.child_by_field_name("field")?).to_string());
+                Some(segments)
+            }
+            _ => None,
+        }
+    }
+
+    /// Le type qui qualifie un appel ou un accès : jusqu'au premier segment en majuscule, sauf si
+    /// la tête est une variable, un paramètre ou un champ du fichier, une variable de type ou une
+    /// classe locale.
+    fn qualificatif(
+        &self,
+        chaine: &[String],
+        portee: &[String],
+        tvars: &[String],
+        sortie: &mut BTreeSet<String>,
+    ) {
+        let tete = &chaine[0];
+        let Some(i) = chaine
+            .iter()
+            .position(|s| s.chars().next().is_some_and(char::is_uppercase))
+        else {
+            return;
+        };
+        if self.variables.contains(tete) || self.locaux.contains(tete) || tvars.contains(tete) {
+            return;
+        }
+        self.retenir(&chaine[..=i].join("."), portee, sortie);
     }
 
     /// Type effacé : sans arguments génériques, variables de type remplacées par leur borne.
@@ -319,6 +518,7 @@ impl Contexte<'_> {
             client: false,
             modules_client: Vec::new(),
             origine: self.origine,
+            references: Vec::new(),
         };
         let mut cur = n.walk();
         for c in n.named_children(&mut cur) {
@@ -516,5 +716,123 @@ mod tests {
             &|n| matches!(n, "a.X" | "b.X" | "b.Y"),
         );
         assert_eq!(d.types[0].methodes[0].parametres, [INCONNU, "b.Y"]);
+    }
+
+    fn refs(src: &str, existe: &[&str]) -> Vec<String> {
+        let d = extraire(src, Origine::Projet, &|n| existe.contains(&n));
+        d.types[0].references.clone()
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn REQ025_AC3_chaque_position_imbriques_compris_parties_ignorees() {
+        let src = "package p;
+import a.Parent; import a.Iface; import a.Champ; import a.Param; import a.Retour; import a.Exc;
+import a.Cree; import a.Local; import a.Cast; import a.Inst; import a.Prise; import a.Arg;
+import a.Dao; import a.Cons; import a.Imb; import a.Com; import a.Chaine; import a.Annot; import a.Ignore;
+import a.Gen; import a.Marque;
+class C extends Parent implements Iface {
+  Champ champ;
+  Retour m(Param p) throws Exc {
+    Object o = new Cree();
+    Local l = null;
+    Object c = (Cast) o;
+    boolean b = o instanceof Inst;
+    try { } catch (Prise e) { }
+    java.util.List<Arg> liste = null;
+    b.x.Pleinement y = null;
+    Dao.trouver();
+    int k = Cons.VALEUR;
+    String s = \"Chaine\"; // Com
+    /* Com */
+    return null;
+  }
+  @Annot(Marque.class) void a() {}
+  @a.GwtIncompatible void g() { Ignore.x(); }
+  static class Interne { Imb i; void m() { Gen.g(); } }
+}";
+        let r = refs(src, &[]);
+        for attendu in [
+            "a.Parent",
+            "a.Iface",
+            "a.Champ",
+            "a.Retour",
+            "a.Param",
+            "a.Exc",
+            "a.Cree",
+            "a.Local",
+            "a.Cast",
+            "a.Inst",
+            "a.Prise",
+            "a.Arg",
+            "java.util.List",
+            "b.x.Pleinement",
+            "a.Dao",
+            "a.Cons",
+            "a.Imb",
+            "a.Gen",
+        ] {
+            assert!(r.contains(&attendu.to_string()), "{attendu} manque : {r:?}");
+        }
+        for interdit in ["a.Com", "a.Chaine", "a.Annot", "a.Ignore", "a.Marque"] {
+            assert!(!r.contains(&interdit.to_string()), "{interdit} : {r:?}");
+        }
+        let mut trie = r.clone();
+        trie.sort();
+        trie.dedup();
+        assert_eq!(r, trie);
+        let d = extraire(src, Origine::Projet, &|_| false);
+        assert_eq!(d.types.len(), 2);
+        assert_eq!(d.types[0].references, d.types[1].references);
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn REQ025_AC4_seules_les_references_certaines() {
+        let src = "package p;
+import a.*; import b.Simple; import b.Dao;
+import b.T; import b.U; import b.Locale; import b.Param; import b.Champ; import b.Variable;
+class C<T> {
+  Simple s; T t; Joker j; Inconnu u; String str; MemePaquet mp; Autre.Interne ai; Dao dao;
+  Interne i;
+  <U> void m(U u, Dao Param) {
+    class Locale { }
+    Locale l = null; Param.x(); Champ.y(); Variable.z(); Dao.ok();
+    Simple Variable = null;
+  }
+  Simple Champ;
+  static class Interne { }
+}";
+        let r = refs(
+            src,
+            &["a.Joker", "p.MemePaquet", "p.Autre", "java.lang.String"],
+        );
+        for attendu in [
+            "b.Simple",
+            "p.MemePaquet",
+            "p.C.Interne",
+            "b.Dao",
+            "p.Autre.Interne",
+        ] {
+            assert!(r.contains(&attendu.to_string()), "{attendu} manque : {r:?}");
+        }
+        for interdit in [
+            "a.Joker",
+            "java.lang.String",
+            "Inconnu",
+            "b.T",
+            "b.U",
+            "b.Locale",
+            "b.Param",
+            "b.Champ",
+            "b.Variable",
+            "p.Inconnu",
+        ] {
+            assert!(!r.contains(&interdit.to_string()), "{interdit} : {r:?}");
+        }
+        assert!(
+            !r.iter()
+                .any(|n| n.ends_with("Inconnu") || n.contains("Locale"))
+        );
     }
 }

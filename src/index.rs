@@ -67,6 +67,10 @@ pub struct Type {
     /// Modules de la même source dont un chemin client couvre ce type.
     pub modules_client: Vec<String>,
     pub origine: Origine,
+    /// Types que tout le fichier référence avec certitude (REQ-025), imbriqués compris : noms
+    /// qualifiés triés, sans doublon ; même liste pour chaque type du fichier.
+    #[serde(default)]
+    pub references: Vec<String>,
 }
 
 /// Résultat d'une recherche de membre : `Incertain` si un parent est inconnu de l'index.
@@ -291,7 +295,7 @@ impl Index {
         // Parallèle : tenir la limite de 5 s de REQ-016 (5,05 s en séquentiel sur 500 000 lignes).
         let declares: Vec<_> = javas
             .par_iter()
-            .map(|f| declarations::extraire(&f.texte, origine, &|_| false))
+            .map(|f| declarations::extraire_noms(&f.texte, origine))
             .collect();
         for d in declares {
             paquets.insert(d.paquet);

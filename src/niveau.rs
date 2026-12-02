@@ -90,6 +90,7 @@ mod tests {
                 client: false,
                 modules_client: Vec::new(),
                 origine: Origine::Fork,
+                references: Vec::new(),
             },
         );
         index

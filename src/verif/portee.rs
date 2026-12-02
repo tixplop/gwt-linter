@@ -94,37 +94,9 @@ impl<'a> Portee<'a> {
     }
 
     fn collecter_noms(&mut self, racine: Node, src: &str) {
-        let mut pile = vec![racine];
-        while let Some(n) = pile.pop() {
-            let nom = n
-                .child_by_field_name("name")
-                .map(|c| texte(c, src).to_string());
-            match n.kind() {
-                k if est_type(k) => self.types_locaux.extend(nom),
-                "variable_declarator"
-                | "formal_parameter"
-                | "catch_formal_parameter"
-                | "resource"
-                | "enum_constant"
-                | "enhanced_for_statement" => {
-                    self.variables.extend(nom);
-                }
-                "lambda_expression" => {
-                    if let Some(ps) = n.child_by_field_name("parameters") {
-                        if ps.kind() == "identifier" {
-                            self.variables.insert(texte(ps, src).to_string());
-                        }
-                        if ps.kind() == "inferred_parameters" {
-                            for i in ps.named_children(&mut ps.walk()) {
-                                self.variables.insert(texte(i, src).to_string());
-                            }
-                        }
-                    }
-                }
-                _ => {}
-            }
-            pile.extend(n.named_children(&mut n.walk()));
-        }
+        let (types, variables) = noms_declares(racine, src);
+        self.types_locaux.extend(types);
+        self.variables.extend(variables);
     }
 
     /// Nom du type imbriqué `nom` dans `q`, ses parents et ses interfaces ; le booléen dit si un
@@ -259,4 +231,42 @@ impl<'a> Portee<'a> {
         }
         Resolution::Absent
     }
+}
+
+/// Noms des types déclarés et des variables, paramètres et champs déclarés dans l'arbre `racine`.
+pub(crate) fn noms_declares(racine: Node, src: &str) -> (Vec<String>, HashSet<String>) {
+    let mut types = Vec::new();
+    let mut variables = HashSet::new();
+    let mut pile = vec![racine];
+    while let Some(n) = pile.pop() {
+        let nom = n
+            .child_by_field_name("name")
+            .map(|c| texte(c, src).to_string());
+        match n.kind() {
+            k if est_type(k) => types.extend(nom),
+            "variable_declarator"
+            | "formal_parameter"
+            | "catch_formal_parameter"
+            | "resource"
+            | "enum_constant"
+            | "enhanced_for_statement" => {
+                variables.extend(nom);
+            }
+            "lambda_expression" => {
+                if let Some(ps) = n.child_by_field_name("parameters") {
+                    if ps.kind() == "identifier" {
+                        variables.insert(texte(ps, src).to_string());
+                    }
+                    if ps.kind() == "inferred_parameters" {
+                        for i in ps.named_children(&mut ps.walk()) {
+                            variables.insert(texte(i, src).to_string());
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        pile.extend(n.named_children(&mut n.walk()));
+    }
+    (types, variables)
 }

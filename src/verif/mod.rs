@@ -48,7 +48,7 @@ pub(crate) fn corps_anonyme(n: Node) -> bool {
             .is_some_and(|p| p.kind() == "object_creation_expression")
 }
 
-fn a_gwt_incompatible(n: Node, src: &str) -> bool {
+pub(crate) fn a_gwt_incompatible(n: Node, src: &str) -> bool {
     if !(est_type(n.kind())
         || matches!(
             n.kind(),
@@ -78,7 +78,7 @@ fn collecter(n: Node, src: &str, ignores: &mut HashSet<String>) {
     }
 }
 
-fn variables_de_type(n: Node, src: &str) -> Vec<String> {
+pub(crate) fn variables_de_type(n: Node, src: &str) -> Vec<String> {
     let Some(params) = n.child_by_field_name("type_parameters") else {
         return Vec::new();
     };

@@ -18,4 +18,10 @@ fn REQ001_AC2_jar_identique_au_dossier() {
     let depuis_jar = Index::construire(&sources::lire(&jar).unwrap(), Origine::Fork).unwrap();
     assert!(depuis_dossier.types.len() >= 8);
     assert_eq!(depuis_dossier, depuis_jar);
+    assert!(
+        depuis_dossier
+            .types
+            .values()
+            .any(|t| !t.references.is_empty())
+    );
 }
