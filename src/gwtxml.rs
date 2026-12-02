@@ -32,11 +32,24 @@ pub struct Module {
     /// Nom du fichier sans `.gwt.xml`.
     pub nom_court: String,
     pub regles: Vec<Regle>,
-    /// Le module déclare au moins un `<entry-point>`.
-    pub entree: bool,
+    /// Les `<entry-point>` du module.
+    pub entrees: Vec<Entree>,
+}
+
+/// Un élément `<entry-point>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entree {
+    pub classe: String,
+    /// Position (ligne, colonne, à partir de 1) de l'élément.
+    pub position: (usize, usize),
 }
 
 impl Module {
+    /// Le module déclare au moins un `<entry-point>`.
+    pub fn entree(&self) -> bool {
+        !self.entrees.is_empty()
+    }
+
     /// Nom qualifié du module (`com.acme.App`).
     pub fn nom(&self) -> String {
         if self.paquet.is_empty() {
@@ -71,7 +84,7 @@ pub fn lire_module(chemin: &str, texte: &str, paquets: &HashSet<String>) -> Resu
         dossier,
         inherits: Vec::new(),
         regles: Vec::new(),
-        entree: false,
+        entrees: Vec::new(),
     };
     for n in doc.root_element().children().filter(|n| n.is_element()) {
         match n.tag_name().name() {
@@ -84,7 +97,13 @@ pub fn lire_module(chemin: &str, texte: &str, paquets: &HashSet<String>) -> Resu
                         .push((pos.row as usize, pos.col as usize));
                 }
             }
-            "entry-point" => module.entree = true,
+            "entry-point" => {
+                let pos = doc.text_pos_at(n.range().start);
+                module.entrees.push(Entree {
+                    classe: n.attribute("class").unwrap_or("").to_string(),
+                    position: (pos.row as usize, pos.col as usize),
+                });
+            }
             nom @ ("source" | "super-source") => {
                 let mut includes = liste(n.attribute("includes"));
                 let mut excludes = liste(n.attribute("excludes"));
@@ -139,6 +158,38 @@ pub fn atteints(depart: &[String], graphe: &BTreeMap<String, Vec<String>>) -> Ha
         }
     }
     vus
+}
+
+/// Plus court chemin (largeur) de `arrivee` à `depart` dans le graphe des `inherits`, extrémités
+/// comprises ; `None` si `depart` n'est pas atteint. Un `<inherits>` de `depart` vers `arrivee`
+/// est sur un cycle si ce chemin existe.
+pub fn cycle(
+    depart: &str,
+    arrivee: &str,
+    graphe: &BTreeMap<String, Vec<String>>,
+) -> Option<Vec<String>> {
+    let mut parents: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut vus: HashSet<&str> = HashSet::from([arrivee]);
+    let mut a_voir: VecDeque<&str> = VecDeque::from([arrivee]);
+    while let Some(nom) = a_voir.pop_front() {
+        if nom == depart {
+            let mut chemin = vec![nom.to_string()];
+            let mut courant = nom;
+            while let Some(p) = parents.get(courant) {
+                chemin.push(p.to_string());
+                courant = p;
+            }
+            chemin.reverse();
+            return Some(chemin);
+        }
+        for h in graphe.get(nom).into_iter().flatten() {
+            if vus.insert(h) {
+                parents.insert(h, nom);
+                a_voir.push_back(h);
+            }
+        }
+    }
+    None
 }
 
 /// Plus longue fin du dossier qui est un paquet déclaré ou un début de paquet déclaré.
@@ -353,8 +404,11 @@ mod tests {
 
     #[test]
     fn REQ020_AC1_entree_selon_entry_point() {
-        assert!(module(r#"<module><entry-point class="com.acme.client.App"/></module>"#).entree);
-        assert!(!module(r#"<module><inherits name="a.B"/></module>"#).entree);
+        let m = module(r#"<module><entry-point class="com.acme.client.App"/></module>"#);
+        assert!(m.entree());
+        assert_eq!(m.entrees[0].classe, "com.acme.client.App");
+        assert_eq!(m.entrees[0].position, (1, 9));
+        assert!(!module(r#"<module><inherits name="a.B"/></module>"#).entree());
     }
 
     fn graphe(liens: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
@@ -388,6 +442,27 @@ mod tests {
         );
         assert!(atteints(&d(&["Inconnu"]), &g).is_empty());
         assert!(atteints(&[], &g).is_empty());
+    }
+
+    #[test]
+    fn REQ023_AC1_AC2_AC3_cycle_plus_court_chemin() {
+        let g = graphe(&[
+            ("A", &["B"]),
+            ("B", &["C", "A"]),
+            ("C", &["A"]),
+            ("S", &["S"]),
+            ("App", &["A"]),
+        ]);
+        let v = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // AC1 : arcs du cycle, plus court chemin (B → A, pas B → C → A).
+        assert_eq!(cycle("A", "B", &g), Some(v(&["B", "A"])));
+        assert_eq!(cycle("B", "A", &g), Some(v(&["A", "B"])));
+        assert_eq!(cycle("B", "C", &g), Some(v(&["C", "A", "B"])));
+        // AC2 : auto-héritage.
+        assert_eq!(cycle("S", "S", &g), Some(v(&["S"])));
+        // AC3 : un module qui mène au cycle sans en faire partie, et un inconnu.
+        assert_eq!(cycle("App", "A", &g), None);
+        assert_eq!(cycle("A", "Inconnu", &g), None);
     }
 
     #[test]

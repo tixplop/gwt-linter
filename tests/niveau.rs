@@ -103,6 +103,11 @@ fn REQ019_AC5_AC7_REQ012_AC4_langage_non_supporte_par_le_binaire() {
     )
     .unwrap();
     std::fs::write(
+        projet.join("com/acme/client/App.java"),
+        "package com.acme.client;\n\npublic class App {}\n",
+    )
+    .unwrap();
+    std::fs::write(
         projet.join("com/acme/client/Vue.java"),
         "package com.acme.client;\n\npublic class Vue {\n    void m() {\n        var v = 1;\n    }\n}\nrecord P(int x) { }\n",
     )

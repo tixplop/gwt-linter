@@ -48,6 +48,11 @@ fn REQ016_AC1_cinq_cent_mille_lignes_en_moins_de_cinq_secondes() {
         "<module>\n  <inherits name=\"com.google.gwt.user.User\"/>\n  <source path=\"client\"/>\n  <entry-point class=\"com.acme.client.App\"/>\n</module>\n",
     )
     .unwrap();
+    std::fs::write(
+        client.join("App.java"),
+        "package com.acme.client;\n\npublic class App {}\n",
+    )
+    .unwrap();
     let mut lignes = 0;
     for n in 0..FICHIERS {
         let texte = classe(n);

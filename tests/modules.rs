@@ -27,6 +27,11 @@ fn base(nom: &str) -> PathBuf {
     );
     ecrire(
         &racine,
+        "projet/com/acme/client/App.java",
+        "package com.acme.client;\n\npublic class App {}\n",
+    );
+    ecrire(
+        &racine,
         "fork/com/google/gwt/xml/client/XmlParser.java",
         "package com.google.gwt.xml.client;\n\npublic class XmlParser {}\n",
     );
@@ -234,7 +239,10 @@ fn REQ020_AC7_cycle_d_heritage_tolere() {
     );
     vue(&racine, "com.acme.partage.Outil", "Outil");
     let o = lancer(&racine, &[]);
-    assert_eq!(texte(&o), RIEN);
+    assert_eq!(
+        texte(&o),
+        "com/acme/A.gwt.xml:2:3: avertissement [heritage-cyclique] héritage cyclique : com.acme.A → com.acme.App → com.acme.A\ncom/acme/App.gwt.xml:3:3: avertissement [heritage-cyclique] héritage cyclique : com.acme.App → com.acme.A → com.acme.App\n0 erreur(s), 2 avertissement(s)\n"
+    );
     assert_eq!(o.status.code(), Some(0));
 }
 
@@ -394,4 +402,110 @@ fn REQ021_AC3_filtres_source_vide() {
         "package com.acme.partage;\n\npublic class Public {}\n",
     );
     assert_eq!(texte(&lancer(&racine, &[])), RIEN);
+}
+
+#[test]
+fn REQ022_AC1_AC2_AC3_classe_d_entree_introuvable_ou_hors_chemin_client() {
+    let racine = base("entry-point");
+    let entree = |classe: &str| {
+        format!("  <source path=\"client\"/>\n  <entry-point class=\"{classe}\"/>\n")
+    };
+    let classe = |paquet: &str, nom: &str| {
+        ecrire(
+            &racine,
+            &format!("projet/{}/{nom}.java", paquet.replace('.', "/")),
+            &format!(
+                "package {paquet};\n\npublic class {nom} {{\n    public static class In {{}}\n}}\n"
+            ),
+        );
+    };
+    classe("com.acme.server", "App");
+    let xml = |classe: &str, herite: &[&str]| {
+        ecrire(
+            &racine,
+            "projet/com/acme/App.gwt.xml",
+            &module(herite, &entree(classe)),
+        );
+    };
+    // AC1 : classe absente du projet, position de l'élément.
+    xml("com.acme.client.Absente", &[]);
+    let o = lancer(&racine, &[]);
+    assert_eq!(
+        texte(&o),
+        "com/acme/App.gwt.xml:3:3: avertissement [entry-point-introuvable] classe d'entrée introuvable : com.acme.client.Absente\n0 erreur(s), 1 avertissement(s)\n"
+    );
+    assert_eq!(o.status.code(), Some(0));
+    let json = texte(&lancer(&racine, &["--format", "json"]));
+    assert!(
+        json.contains("\"regle\":\"entry-point-introuvable\""),
+        "{json}"
+    );
+    // Une classe du fork seulement est signalée introuvable.
+    xml("java.lang.String", &[]);
+    assert!(
+        texte(&lancer(&racine, &[])).contains("classe d'entrée introuvable : java.lang.String")
+    );
+    // AC2 : classe du projet hors chemin client.
+    xml("com.acme.server.App", &[]);
+    let o = lancer(&racine, &[]);
+    assert_eq!(
+        texte(&o),
+        "com/acme/App.gwt.xml:3:3: avertissement [entry-point-introuvable] classe d'entrée hors chemin client : com.acme.server.App\n0 erreur(s), 1 avertissement(s)\n"
+    );
+    assert_eq!(o.status.code(), Some(0));
+    // AC3 : sous le `client` implicite, sous un chemin du module, `$` d'une classe imbriquée.
+    classe("com.acme.client", "App");
+    ecrire(
+        &racine,
+        "projet/com/acme/App.gwt.xml",
+        &module(&[], "  <entry-point class=\"com.acme.client.App\"/>\n"),
+    );
+    assert_eq!(texte(&lancer(&racine, &[])), RIEN);
+    xml("com.acme.client.App", &[]);
+    assert_eq!(texte(&lancer(&racine, &[])), RIEN);
+    xml("com.acme.client.App$In", &[]);
+    assert_eq!(texte(&lancer(&racine, &[])), RIEN);
+    // AC3 : classe prise dans un module du projet hérité.
+    ecrire(
+        &racine,
+        "projet/com/acme/Autre.gwt.xml",
+        &module(&[], "  <source path=\"server\"/>\n"),
+    );
+    xml("com.acme.server.App", &["com.acme.Autre"]);
+    let o = lancer(&racine, &[]);
+    assert_eq!(texte(&o), RIEN);
+    assert_eq!(o.status.code(), Some(0));
+}
+
+#[test]
+fn REQ023_AC1_AC2_AC3_heritage_cyclique() {
+    let racine = base("heritage");
+    let xml = |nom: &str, herite: &[&str], entree: bool| {
+        ecrire(
+            &racine,
+            &format!("projet/com/acme/{nom}.gwt.xml"),
+            &module(herite, if entree { ENTREE } else { "" }),
+        );
+    };
+    // AC1 : A et B s'héritent ; App hérite A sans être sur le cycle (AC3).
+    xml("App", &["com.acme.A"], true);
+    xml("A", &["com.acme.B"], false);
+    xml("B", &["com.acme.A"], false);
+    let o = lancer(&racine, &[]);
+    assert_eq!(
+        texte(&o),
+        "com/acme/A.gwt.xml:2:3: avertissement [heritage-cyclique] héritage cyclique : com.acme.A → com.acme.B → com.acme.A\ncom/acme/B.gwt.xml:2:3: avertissement [heritage-cyclique] héritage cyclique : com.acme.B → com.acme.A → com.acme.B\n0 erreur(s), 2 avertissement(s)\n"
+    );
+    assert_eq!(o.status.code(), Some(0));
+    let json = texte(&lancer(&racine, &["--format", "json"]));
+    assert!(json.contains("\"regle\":\"heritage-cyclique\""), "{json}");
+    // AC2 : un module qui s'hérite lui-même.
+    xml("A", &["com.acme.A"], false);
+    xml("B", &[], false);
+    let o = lancer(&racine, &[]);
+    assert_eq!(
+        texte(&o),
+        "com/acme/A.gwt.xml:2:3: avertissement [heritage-cyclique] héritage cyclique : com.acme.A → com.acme.A\n0 erreur(s), 1 avertissement(s)\n"
+    );
+    assert_eq!(o.status.code(), Some(0));
 }

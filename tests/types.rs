@@ -16,6 +16,11 @@ fn projet(nom: &str, module: &str) -> PathBuf {
     let racine = std::env::temp_dir().join(format!("types-{nom}"));
     let _ = std::fs::remove_dir_all(&racine);
     ecrire(&racine, "projet/com/acme/App.gwt.xml", module);
+    ecrire(
+        &racine,
+        "projet/com/acme/client/App.java",
+        "package com.acme.client;\n\npublic class App {}\n",
+    );
     racine
 }
 

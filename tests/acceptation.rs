@@ -19,6 +19,11 @@ fn REQ016_AC1_acceptation_sur_le_vrai_fork() {
     )
     .unwrap();
     std::fs::write(
+        client.join("App.java"),
+        "package com.acme.client;\n\npublic class App {}\n",
+    )
+    .unwrap();
+    std::fs::write(
         client.join("Ok.java"),
         "package com.acme.client;\n\nimport java.util.List;\n\npublic class Ok {\n    int taille(List<String> l, String s) {\n        return l.size() + s.length();\n    }\n}\n",
     )

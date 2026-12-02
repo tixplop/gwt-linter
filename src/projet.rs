@@ -1,6 +1,6 @@
 //! Analyse d'un projet : fichiers clients, vérifications, avertissements.
 
-use crate::gwtxml::{Module, atteints, couvre, deduire_paquet, est_client};
+use crate::gwtxml::{Module, atteints, couvre, cycle, deduire_paquet, est_client};
 use crate::index::{Index, Origine};
 use crate::rapport::{Diagnostic, Rapport, Regle};
 use crate::sources::{self, Contenu};
@@ -152,7 +152,7 @@ pub fn analyser(
         construit
             .modules
             .iter()
-            .filter(|m| m.entree)
+            .filter(|m| m.entree())
             .map(|m| m.nom())
             .collect()
     } else {
@@ -209,6 +209,7 @@ pub fn analyser(
             &construit.modules,
             &modules_connus,
             &fichiers_java,
+            &index,
         ));
     }
 
@@ -240,12 +241,14 @@ pub fn analyser(
     Ok(Rapport::nouveau(diagnostics))
 }
 
-/// Avertissements portant sur les `.gwt.xml` du projet : `module-introuvable`, `source-vide`.
+/// Avertissements portant sur les `.gwt.xml` du projet : `module-introuvable`, `source-vide`,
+/// `heritage-cyclique`, `entry-point-introuvable`.
 /// `fichiers_java` : chemin et paquet (déclaré ou déduit) de chaque `.java` du projet.
 fn avertissements_gwt_xml(
     modules: &[Module],
     modules_connus: &HashSet<String>,
     fichiers_java: &[(&str, String)],
+    index: &Index,
 ) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     for m in modules {
@@ -265,6 +268,35 @@ fn avertissements_gwt_xml(
                     format!("module hérité introuvable : {nom}"),
                 ));
             }
+            if let Some(chemin_cycle) = cycle(&m.nom(), nom, &index.modules) {
+                diagnostics.push(avertissement(
+                    *pos,
+                    Regle::HeritageCyclique,
+                    format!(
+                        "héritage cyclique : {} → {}",
+                        m.nom(),
+                        chemin_cycle.join(" → ")
+                    ),
+                ));
+            }
+        }
+        let portee = atteints(&[m.nom()], &index.modules);
+        for e in &m.entrees {
+            let classe = e.classe.replace('$', ".");
+            let message = match index.types.get(&classe) {
+                Some(t) if t.origine == Origine::Projet => {
+                    if t.modules_client.iter().any(|c| portee.contains(c)) {
+                        continue;
+                    }
+                    format!("classe d'entrée hors chemin client : {}", e.classe)
+                }
+                _ => format!("classe d'entrée introuvable : {}", e.classe),
+            };
+            diagnostics.push(avertissement(
+                e.position,
+                Regle::EntryPointIntrouvable,
+                message,
+            ));
         }
         for r in &m.regles {
             let Some(pos) = r.position else { continue };
