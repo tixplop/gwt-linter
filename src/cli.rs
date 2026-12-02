@@ -1,5 +1,6 @@
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{ArgAction, Parser, ValueEnum};
+use gwt_fork_linter::niveau;
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -12,20 +13,21 @@ pub enum Format {
 const AIDE: &str = "\
 Vérifie le code client GWT d'un projet contre le fork GWT : types, méthodes, champs et références JSNI absents du fork.
 
-Utilisation : gwt-fork-linter --fork <chemin> [options] [fichiers…]
+Utilisation : gwt-fork-linter --fork <chemin> [--lib <chemin>]… [--project <dossier>] [--gwt-version <version>] [--format text|json] [--cache-dir <dossier>] [--verbose] [fichiers…]
 
 Options :
-  --fork <chemin>        Dossier ou jar de sources du fork GWT (obligatoire)
-  --lib <chemin>         Source de référence supplémentaire, dossier ou jar (répétable)
-  --project <dossier>    Dossier du projet à vérifier (défaut : `.`, le dossier courant)
-  --format <format>      Format du rapport : `text` (défaut) ou `json`
-  --cache-dir <dossier>  Dossier du cache de l'index (défaut : `$XDG_CACHE_HOME/gwt-fork-linter/`, sinon `~/.cache/gwt-fork-linter/`)
-  --verbose              Affiche des détails sur la progression
-  -h, --help             Affiche cette aide
-  -V, --version          Affiche la version
+  --fork <chemin>          Dossier ou jar de sources du fork GWT (obligatoire)
+  --lib <chemin>           Source de référence supplémentaire, dossier ou jar (répétable)
+  --project <dossier>      Dossier du projet à vérifier (défaut : `.`, le dossier courant)
+  --gwt-version <version>  Version de GWT du fork, d'où le niveau Java accepté, par exemple `2.8.2` (sans défaut : détecté dans le fork par `SourceLevel` si possible)
+  --format <format>        Format du rapport : `text` (défaut) ou `json`
+  --cache-dir <dossier>    Dossier du cache de l'index (défaut : `$XDG_CACHE_HOME/gwt-fork-linter/`, sinon `~/.cache/gwt-fork-linter/`)
+  --verbose                Affiche des détails sur la progression
+  -h, --help               Affiche cette aide
+  -V, --version            Affiche la version
 
 Arguments :
-  fichiers…              Fichiers à vérifier ; sans fichiers, tout le code client du projet (les autres fichiers, non client ou non `.java`, sont ignorés)
+  fichiers…                Fichiers à vérifier ; sans fichiers, tout le code client du projet (les autres fichiers, non client ou non `.java`, sont ignorés)
 
 Exemples :
   Tout le projet courant :
@@ -46,6 +48,7 @@ Codes retour :
 
 Règles :
   Erreurs :
+    syntaxe-invalide         erreur de syntaxe (la première de chaque fichier)
     type-indisponible        type absent du fork et des --lib
     type-non-client          type connu mais hors des chemins client des modules GWT
     methode-absente          méthode absente du type
@@ -57,7 +60,7 @@ Règles :
     jsni-arite               nombre d'arguments incorrect dans une référence JSNI
   Avertissements (ne changent pas le code retour) :
     module-introuvable       module hérité absent
-    fichier-non-analysable   fichier à erreur de syntaxe ou non UTF-8
+    fichier-non-analysable   fichier non UTF-8
 ";
 
 /// Vérifie le code client GWT d'un projet contre le fork GWT.
@@ -76,6 +79,9 @@ pub struct Cli {
     /// Dossier du projet (défaut : dossier courant)
     #[arg(long, default_value = ".")]
     pub project: PathBuf,
+    /// Version de GWT du fork (niveau Java accepté)
+    #[arg(long, value_parser = niveau::depuis_version_gwt)]
+    pub gwt_version: Option<u32>,
     /// Format du rapport
     #[arg(long, value_enum, default_value = "text")]
     pub format: Format,

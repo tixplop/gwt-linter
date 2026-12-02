@@ -197,6 +197,7 @@ pub(super) mod tests {
             texte,
             arbre: &arbre,
             index: &index,
+            niveau_java: None,
         };
         let mut sortie: Vec<_> = verification(&ctx)
             .into_iter()

@@ -46,12 +46,13 @@ git push origin v<version>
 
 ```
 gwt-fork-linter --fork <dossier-ou-jar> [--lib <dossier-ou-jar>]… [--project <dossier>]
-                [--format text|json] [--cache-dir <dossier>] [--verbose] [fichiers…]
+                [--gwt-version <version>] [--format text|json] [--cache-dir <dossier>] [--verbose] [fichiers…]
 ```
 
 - `--fork` (obligatoire) : dossier ou jar de sources du fork GWT.
 - `--lib` : source de référence supplémentaire (dossier ou jar), répétable.
 - `--project` : dossier du projet (défaut : dossier courant).
+- `--gwt-version` : version de GWT du fork (`2.8.2`, `2.11.0-acme`…), d'où le niveau Java accepté : 2.8 → Java 8 ; 2.9 à 2.11 → Java 11 ; 2.12 et plus → Java 17. Sans l'option, le niveau est le plus grand `JAVA<n>` de l'enum `com.google.gwt.dev.util.arg.SourceLevel` si le fork la contient ; sinon il est inconnu. Version illisible ou inférieure à 2.8 : code 2.
 - `--format` : `text` (défaut) ou `json`.
 - `--cache-dir` : dossier du cache de l'index.
 - `--verbose` : détails sur la progression.
@@ -133,6 +134,7 @@ Format : `fichier:ligne:colonne: niveau [règle] message`.
 
 Erreurs :
 
+- `syntaxe-invalide` : erreur de syntaxe (la première de chaque fichier ; le reste du fichier est vérifié) ; code retour 1.
 - `type-indisponible` : type absent du fork et des `--lib`.
 - `type-non-client` : type connu mais hors des chemins client des modules GWT.
 - `methode-absente` : méthode absente du type.
@@ -143,7 +145,7 @@ Erreurs :
 Avertissements (ne changent pas le code retour) :
 
 - `module-introuvable` : module hérité absent.
-- `fichier-non-analysable` : fichier à erreur de syntaxe ou non UTF-8.
+- `fichier-non-analysable` : fichier non UTF-8.
 
 ## Cache
 

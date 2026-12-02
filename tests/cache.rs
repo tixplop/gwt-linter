@@ -1,6 +1,9 @@
 #![allow(non_snake_case)]
 
 use std::io::Write;
+mod commun;
+
+use commun::copier;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -9,19 +12,6 @@ fn dossier(nom: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
-}
-
-fn copier(de: &Path, vers: &Path) {
-    std::fs::create_dir_all(vers).unwrap();
-    for e in std::fs::read_dir(de).unwrap() {
-        let e = e.unwrap();
-        let cible = vers.join(e.file_name());
-        if e.path().is_dir() {
-            copier(&e.path(), &cible);
-        } else {
-            std::fs::copy(e.path(), cible).unwrap();
-        }
-    }
 }
 
 fn mini_copie(d: &Path) -> PathBuf {

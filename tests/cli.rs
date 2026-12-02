@@ -125,6 +125,7 @@ fn REQ014_AC7_AC8_AC9_aide_complete_en_francais() {
             "--fork",
             "--lib",
             "--project",
+            "--gwt-version",
             "--format",
             "--cache-dir",
             "--verbose",
@@ -166,4 +167,15 @@ fn REQ014_AC7_AC8_AC9_aide_complete_en_francais() {
         }
         assert!(s.matches("gwt-fork-linter --fork").count() >= 4);
     }
+}
+
+#[test]
+fn REQ014_AC1_ligne_d_utilisation() {
+    let o = run("fr-utilisation", &["--help"]);
+    let s = String::from_utf8_lossy(&o.stdout).to_string();
+    let ligne = s.lines().find(|l| l.starts_with("Utilisation :")).unwrap();
+    assert_eq!(
+        ligne,
+        "Utilisation : gwt-fork-linter --fork <chemin> [--lib <chemin>]… [--project <dossier>] [--gwt-version <version>] [--format text|json] [--cache-dir <dossier>] [--verbose] [fichiers…]"
+    );
 }

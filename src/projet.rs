@@ -16,6 +16,8 @@ pub struct ContexteFichier<'a> {
     pub texte: &'a str,
     pub arbre: &'a Tree,
     pub index: &'a Index,
+    /// Niveau Java accepté par le fork, s'il est connu.
+    pub niveau_java: Option<u32>,
 }
 
 impl ContexteFichier<'_> {
@@ -70,7 +72,12 @@ fn non_analysable(chemin: &str, ligne: usize, colonne: usize) -> Diagnostic {
     }
 }
 
-fn analyser_fichier(chemin: &str, texte: &str, index: &Index) -> Vec<Diagnostic> {
+fn analyser_fichier(
+    chemin: &str,
+    texte: &str,
+    index: &Index,
+    niveau_java: Option<u32>,
+) -> Vec<Diagnostic> {
     let mut parser = Parser::new();
     parser
         .set_language(&tree_sitter_java::LANGUAGE.into())
@@ -80,14 +87,21 @@ fn analyser_fichier(chemin: &str, texte: &str, index: &Index) -> Vec<Diagnostic>
     };
     let mut diagnostics = Vec::new();
     if let Some(octet) = premiere_erreur(arbre.root_node()) {
-        let (l, c) = position(texte, octet);
-        diagnostics.push(non_analysable(chemin, l, c));
+        let (ligne, colonne) = position(texte, octet);
+        diagnostics.push(Diagnostic {
+            fichier: chemin.to_string(),
+            ligne,
+            colonne,
+            regle: Regle::SyntaxeInvalide,
+            message: "erreur de syntaxe".into(),
+        });
     }
     let ctx = ContexteFichier {
         chemin,
         texte,
         arbre: &arbre,
         index,
+        niveau_java,
     };
     for v in VERIFICATIONS {
         diagnostics.extend(v(&ctx));
@@ -114,7 +128,12 @@ fn relatif_au_projet(projet: &Path, fichier: &Path) -> Option<String> {
 
 /// Analyse le projet. `reference` : index du fork et des bibliothèques. `fichiers` : si non vide,
 /// le rapport se limite à ces fichiers.
-pub fn analyser(projet: &Path, reference: Index, fichiers: &[PathBuf]) -> Result<Rapport, String> {
+pub fn analyser(
+    projet: &Path,
+    reference: Index,
+    fichiers: &[PathBuf],
+    niveau_java: Option<u32>,
+) -> Result<Rapport, String> {
     let contenu: Contenu = sources::lire(projet)?;
     let construit = Index::construire_complet(&contenu, Origine::Projet, &reference)?;
     let mut index = reference;
@@ -169,7 +188,7 @@ pub fn analyser(projet: &Path, reference: Index, fichiers: &[PathBuf]) -> Result
     let index = &index;
     let analyses: Vec<Vec<Diagnostic>> = a_analyser
         .par_iter()
-        .map(|f| analyser_fichier(&f.chemin, &f.texte, index))
+        .map(|f| analyser_fichier(&f.chemin, &f.texte, index, niveau_java))
         .collect();
     diagnostics.extend(analyses.into_iter().flatten());
     Ok(Rapport::nouveau(diagnostics))
@@ -197,9 +216,10 @@ mod tests {
     #[test]
     fn REQ015_AC1_premiere_erreur_de_syntaxe() {
         let texte = "class A {\n  int x = ;\n}\n";
-        let d = analyser_fichier("A.java", texte, &Index::default());
+        let d = analyser_fichier("A.java", texte, &Index::default(), None);
         assert_eq!(d.len(), 1);
-        assert_eq!((d[0].ligne, d[0].regle), (2, Regle::FichierNonAnalysable));
-        assert!(analyser_fichier("A.java", "class A {}", &Index::default()).is_empty());
+        assert_eq!((d[0].ligne, d[0].regle), (2, Regle::SyntaxeInvalide));
+        assert_eq!(d[0].message, "erreur de syntaxe");
+        assert!(analyser_fichier("A.java", "class A {}", &Index::default(), None).is_empty());
     }
 }

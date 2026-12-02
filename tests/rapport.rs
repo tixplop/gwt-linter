@@ -1,23 +1,13 @@
 #![allow(non_snake_case)]
 
+mod commun;
+
+use commun::copier;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const CASSE: &str = "com/acme/client/Casse.java";
 const MODULE: &str = "com/acme/App.gwt.xml";
-
-fn copier(de: &Path, vers: &Path) {
-    std::fs::create_dir_all(vers).unwrap();
-    for e in std::fs::read_dir(de).unwrap() {
-        let e = e.unwrap();
-        let cible = vers.join(e.file_name());
-        if e.path().is_dir() {
-            copier(&e.path(), &cible);
-        } else {
-            std::fs::copy(e.path(), cible).unwrap();
-        }
-    }
-}
 
 /// Projet de test copié dans son propre dossier ; renvoie (racine, dossier du projet).
 fn projet(nom: &str) -> (PathBuf, PathBuf) {
@@ -52,6 +42,7 @@ fn sortie(o: &Output) -> String {
 #[test]
 fn REQ004_AC5_REQ012_AC2_module_introuvable_sans_effet_sur_le_code() {
     let (racine, proj) = projet("module");
+    std::fs::remove_file(proj.join(CASSE)).unwrap();
     // Le projet par défaut est le dossier courant (REQ014_AC1).
     let o = lancer(&racine, &proj, &[]);
     assert_eq!(o.status.code(), Some(0));
@@ -66,17 +57,17 @@ fn REQ004_AC5_REQ012_AC2_module_introuvable_sans_effet_sur_le_code() {
 }
 
 #[test]
-fn REQ015_AC1_REQ012_AC1_AC3_syntaxe_position_et_resume() {
+fn REQ015_AC1_REQ012_AC1_AC2_AC3_syntaxe_position_et_resume() {
     let (racine, proj) = projet("syntaxe");
     let o = lancer(&racine, &proj, &["--project", "."]);
-    assert_eq!(o.status.code(), Some(0));
+    assert_eq!(o.status.code(), Some(1));
     let texte = sortie(&o);
     assert_eq!(
         texte,
         format!(
             "{MODULE}:3:3: avertissement [module-introuvable] module hérité introuvable : com.acme.Absent\n\
-             {CASSE}:4:11: avertissement [fichier-non-analysable] fichier non analysable\n\
-             0 erreur(s), 2 avertissement(s)\n"
+             {CASSE}:4:11: erreur [syntaxe-invalide] erreur de syntaxe\n\
+             1 erreur(s), 1 avertissement(s)\n"
         )
     );
 }
@@ -84,6 +75,7 @@ fn REQ015_AC1_REQ012_AC1_AC3_syntaxe_position_et_resume() {
 #[test]
 fn REQ015_AC2_fichier_non_utf8() {
     let (racine, proj) = projet("utf8");
+    std::fs::remove_file(proj.join(CASSE)).unwrap();
     std::fs::write(proj.join("com/acme/client/Bad.java"), [0x63, 0xff, 0xfe]).unwrap();
     // Hors code client : ignoré.
     std::fs::write(proj.join("com/acme/server/Bad.java"), [0xff, 0xfe]).unwrap();
@@ -98,7 +90,7 @@ fn REQ015_AC2_fichier_non_utf8() {
     );
     assert!(!texte.contains("server/Bad.java"), "{texte}");
     assert!(
-        texte.ends_with("0 erreur(s), 3 avertissement(s)\n"),
+        texte.ends_with("0 erreur(s), 2 avertissement(s)\n"),
         "{texte}"
     );
 }
@@ -111,15 +103,15 @@ fn REQ013_AC1_AC2_json_sans_autre_texte_et_code_retour() {
         &racine,
         &["--project", "projet", "--format", "json"],
     );
-    assert_eq!(o.status.code(), Some(0));
+    assert_eq!(o.status.code(), Some(1));
     let v: serde_json::Value = serde_json::from_slice(&o.stdout).expect("un seul objet JSON");
-    assert_eq!(v["erreurs"], 0);
-    assert_eq!(v["avertissements"], 2);
+    assert_eq!(v["erreurs"], 1);
+    assert_eq!(v["avertissements"], 1);
     assert_eq!(
         v["diagnostics"][1],
         serde_json::json!({
-            "fichier": CASSE, "ligne": 4, "colonne": 11, "niveau": "avertissement",
-            "regle": "fichier-non-analysable", "message": "fichier non analysable"
+            "fichier": CASSE, "ligne": 4, "colonne": 11, "niveau": "erreur",
+            "regle": "syntaxe-invalide", "message": "erreur de syntaxe"
         })
     );
     assert_eq!(v["diagnostics"][0]["regle"], "module-introuvable");
@@ -145,13 +137,13 @@ fn REQ014_AC2_AC3_fichiers_cibles_et_ignores() {
             "absent/Rien.java",
         ],
     );
-    assert_eq!(o.status.code(), Some(0));
+    assert_eq!(o.status.code(), Some(1));
     assert!(o.stderr.is_empty());
     assert_eq!(
         sortie(&o),
         format!(
-            "{CASSE}:4:11: avertissement [fichier-non-analysable] fichier non analysable\n\
-             0 erreur(s), 1 avertissement(s)\n"
+            "{CASSE}:4:11: erreur [syntaxe-invalide] erreur de syntaxe\n\
+             1 erreur(s), 0 avertissement(s)\n"
         )
     );
 }
