@@ -4,8 +4,30 @@ Vérifie le code client d'un projet GWT contre un fork de GWT (sources de l'ému
 
 ## Installation
 
+### Binaire Linux (page Releases)
+
+Sur la page Releases du dépôt GitHub, téléchargez `gwt-fork-linter-<version>-x86_64-linux.tar.gz` (Linux x86_64, binaire statique), puis :
+
+```
+tar xzf gwt-fork-linter-<version>-x86_64-linux.tar.gz
+cp gwt-fork-linter-<version>-x86_64-linux/gwt-fork-linter ~/.local/bin/
+```
+
+Le dossier de destination doit être dans le `PATH`.
+
+### Depuis les sources
+
 ```
 cargo install --path .
+```
+
+## Publier une version
+
+Pousser un tag `v<version>`, égal à la version de `Cargo.toml` : le workflow GitHub construit le binaire et publie l'archive dans la release.
+
+```
+git tag v<version>
+git push origin v<version>
 ```
 
 ## Usage
