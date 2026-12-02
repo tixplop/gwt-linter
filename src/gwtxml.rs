@@ -1,6 +1,6 @@
 //! Lecture des `.gwt.xml` et détermination du code client.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
 /// Façon dont un fichier est du code client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +30,8 @@ pub struct Module {
     /// Nom du fichier sans `.gwt.xml`.
     pub nom_court: String,
     pub regles: Vec<Regle>,
+    /// Le module déclare au moins un `<entry-point>`.
+    pub entree: bool,
 }
 
 impl Module {
@@ -67,6 +69,7 @@ pub fn lire_module(chemin: &str, texte: &str, paquets: &HashSet<String>) -> Resu
         dossier,
         inherits: Vec::new(),
         regles: Vec::new(),
+        entree: false,
     };
     for n in doc.root_element().children().filter(|n| n.is_element()) {
         match n.tag_name().name() {
@@ -79,6 +82,7 @@ pub fn lire_module(chemin: &str, texte: &str, paquets: &HashSet<String>) -> Resu
                         .push((pos.row as usize, pos.col as usize));
                 }
             }
+            "entry-point" => module.entree = true,
             nom @ ("source" | "super-source") => {
                 let mut includes = liste(n.attribute("includes"));
                 let mut excludes = liste(n.attribute("excludes"));
@@ -115,6 +119,21 @@ pub fn lire_module(chemin: &str, texte: &str, paquets: &HashSet<String>) -> Resu
         });
     }
     Ok(module)
+}
+
+/// Modules atteints depuis `depart` en suivant les `inherits` de `graphe` (nom → inherits) ;
+/// un nom absent du graphe est sauté, un cycle ne boucle pas.
+pub fn atteints(depart: &[String], graphe: &BTreeMap<String, Vec<String>>) -> HashSet<String> {
+    let mut vus = HashSet::new();
+    let mut a_voir: VecDeque<&String> = depart.iter().collect();
+    while let Some(nom) = a_voir.pop_front() {
+        if let Some(herites) = graphe.get(nom)
+            && vus.insert(nom.clone())
+        {
+            a_voir.extend(herites);
+        }
+    }
+    vus
 }
 
 /// Plus longue fin du dossier qui est un paquet déclaré ou un début de paquet déclaré.
@@ -289,6 +308,51 @@ mod tests {
             Some(Client::Source)
         );
         assert_eq!(c("com/acme/server/Dao.java", "com.acme.server"), None);
+    }
+
+    #[test]
+    fn REQ020_AC1_entree_selon_entry_point() {
+        assert!(module(r#"<module><entry-point class="com.acme.client.App"/></module>"#).entree);
+        assert!(!module(r#"<module><inherits name="a.B"/></module>"#).entree);
+    }
+
+    fn graphe(liens: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
+        liens
+            .iter()
+            .map(|(n, h)| (n.to_string(), h.iter().map(|s| s.to_string()).collect()))
+            .collect()
+    }
+
+    fn noms(s: HashSet<String>) -> Vec<String> {
+        let mut v: Vec<_> = s.into_iter().collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn REQ020_AC1_atteints_chaine_depart_multiples_et_absent_saute() {
+        let g = graphe(&[
+            ("A", &["B", "Absent"]),
+            ("B", &["C"]),
+            ("C", &[]),
+            ("D", &["E"]),
+            ("E", &[]),
+            ("F", &[]),
+        ]);
+        let d = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(noms(atteints(&d(&["A"]), &g)), ["A", "B", "C"]);
+        assert_eq!(
+            noms(atteints(&d(&["A", "D"]), &g)),
+            ["A", "B", "C", "D", "E"]
+        );
+        assert!(atteints(&d(&["Inconnu"]), &g).is_empty());
+        assert!(atteints(&[], &g).is_empty());
+    }
+
+    #[test]
+    fn REQ020_AC7_atteints_cycle() {
+        let g = graphe(&[("A", &["B"]), ("B", &["A"])]);
+        assert_eq!(noms(atteints(&["A".to_string()], &g)), ["A", "B"]);
     }
 
     #[test]

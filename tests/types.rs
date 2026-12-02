@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const MODULE: &str = "<module>\n  <inherits name=\"com.google.gwt.user.User\"/>\n  <source path=\"client\"/>\n</module>\n";
+const MODULE: &str = "<module>\n  <inherits name=\"com.google.gwt.user.User\"/>\n  <source path=\"client\"/>\n  <entry-point class=\"com.acme.client.App\"/>\n</module>\n";
 
 fn ecrire(racine: &Path, chemin: &str, texte: &str) {
     let f = racine.join(chemin);
@@ -88,8 +88,7 @@ fn REQ004_AC1_REQ006_AC1_chemin_client_et_type_non_client() {
 
 #[test]
 fn REQ004_AC4_super_source_du_projet_verifiee_et_connue() {
-    let module =
-        "<module>\n  <source path=\"client\"/>\n  <super-source path=\"emul\"/>\n</module>\n";
+    let module = "<module>\n  <source path=\"client\"/>\n  <entry-point class=\"com.acme.client.App\"/>\n  <super-source path=\"emul\"/>\n</module>\n";
     let racine = projet("super", module);
     ecrire(
         &racine,
@@ -111,7 +110,8 @@ fn REQ004_AC4_super_source_du_projet_verifiee_et_connue() {
 
 #[test]
 fn REQ003_AC2_type_de_bibliotheque_sous_chemin_client() {
-    let racine = projet("lib", MODULE);
+    let module = MODULE.replace("</module>", "  <inherits name=\"com.lib.Lib\"/>\n</module>");
+    let racine = projet("lib", &module);
     ecrire(
         &racine,
         "projet/com/acme/client/Vue.java",

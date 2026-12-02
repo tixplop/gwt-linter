@@ -1,0 +1,239 @@
+#![allow(non_snake_case)]
+
+mod commun;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const FIN: &str = "\n1 erreur(s), 0 avertissement(s)\n";
+const RIEN: &str = "0 erreur(s), 0 avertissement(s)\n";
+
+fn ecrire(racine: &Path, chemin: &str, texte: &str) {
+    let f = racine.join(chemin);
+    std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+    std::fs::write(f, texte).unwrap();
+}
+
+/// Dossier neuf du test avec un fork (mini-fork et module `com.google.gwt.xml.XML`).
+fn base(nom: &str) -> PathBuf {
+    let racine = std::env::temp_dir().join(format!("modules-{nom}"));
+    let _ = std::fs::remove_dir_all(&racine);
+    let mini = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mini-fork");
+    commun::copier(&mini, &racine.join("fork"));
+    ecrire(
+        &racine,
+        "fork/com/google/gwt/xml/XML.gwt.xml",
+        "<module><source path=\"client\"/></module>",
+    );
+    ecrire(
+        &racine,
+        "fork/com/google/gwt/xml/client/XmlParser.java",
+        "package com.google.gwt.xml.client;\n\npublic class XmlParser {}\n",
+    );
+    racine
+}
+
+fn module(herite: &[&str], extra: &str) -> String {
+    let inherits: String = herite
+        .iter()
+        .map(|h| format!("  <inherits name=\"{h}\"/>\n"))
+        .collect();
+    format!("<module>\n{inherits}{extra}</module>\n")
+}
+
+const ENTREE: &str =
+    "  <source path=\"client\"/>\n  <entry-point class=\"com.acme.client.App\"/>\n";
+
+fn lancer(racine: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_gwt-fork-linter"))
+        .arg("--fork")
+        .arg(racine.join("fork"))
+        .arg("--cache-dir")
+        .arg(racine.join("cache"))
+        .arg("--project")
+        .arg(racine.join("projet"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn texte(o: &Output) -> String {
+    String::from_utf8(o.stdout.clone()).unwrap()
+}
+
+fn vue(racine: &Path, import: &str, type_simple: &str) {
+    ecrire(
+        racine,
+        "projet/com/acme/client/Vue.java",
+        &format!(
+            "package com.acme.client;\n\nimport {import};\n\npublic class Vue {{\n    {type_simple} x;\n}}\n"
+        ),
+    );
+}
+
+#[test]
+fn REQ020_AC1_AC2_type_du_fork_selon_les_modules_atteints() {
+    let racine = base("fork");
+    let xml = "com.google.gwt.xml.client.XmlParser";
+    vue(&racine, xml, "XmlParser");
+    let user = "com.google.gwt.user.User";
+    let app = |herite: &[&str]| {
+        ecrire(
+            &racine,
+            "projet/com/acme/App.gwt.xml",
+            &module(herite, ENTREE),
+        )
+    };
+    // XML non hérité : signalé.
+    app(&[user]);
+    let o = lancer(&racine, &[]);
+    assert_eq!(
+        texte(&o),
+        format!(
+            "com/acme/client/Vue.java:3:8: erreur [type-non-client] type non client : {xml}{FIN}"
+        )
+    );
+    assert_eq!(o.status.code(), Some(1));
+    // Hérité directement.
+    app(&[user, "com.google.gwt.xml.XML"]);
+    assert_eq!(texte(&lancer(&racine, &[])), RIEN);
+    // Hérité par un module du projet.
+    app(&[user, "com.acme.Commun"]);
+    ecrire(
+        &racine,
+        "projet/com/acme/Commun.gwt.xml",
+        &module(&["com.google.gwt.xml.XML"], ""),
+    );
+    assert_eq!(texte(&lancer(&racine, &[])), RIEN);
+}
+
+#[test]
+fn REQ020_AC3_type_de_bibliotheque_selon_les_modules_atteints() {
+    let racine = base("lib");
+    ecrire(
+        &racine,
+        "lib/com/lib/Lib.gwt.xml",
+        "<module><source path=\"client\"/></module>",
+    );
+    ecrire(
+        &racine,
+        "lib/com/lib/client/Outil.java",
+        "package com.lib.client;\n\npublic class Outil {}\n",
+    );
+    vue(&racine, "com.lib.client.Outil", "Outil");
+    let lib = racine.join("lib");
+    let args = ["--lib", lib.to_str().unwrap()];
+    let user = "com.google.gwt.user.User";
+    let app = |herite: &[&str]| {
+        ecrire(
+            &racine,
+            "projet/com/acme/App.gwt.xml",
+            &module(herite, ENTREE),
+        )
+    };
+    app(&[user]);
+    assert_eq!(
+        texte(&lancer(&racine, &args)),
+        format!(
+            "com/acme/client/Vue.java:3:8: erreur [type-non-client] type non client : com.lib.client.Outil{FIN}"
+        )
+    );
+    app(&[user, "com.lib.Lib"]);
+    assert_eq!(texte(&lancer(&racine, &args)), RIEN);
+    app(&[user, "com.acme.Commun"]);
+    ecrire(
+        &racine,
+        "projet/com/acme/Commun.gwt.xml",
+        &module(&["com.lib.Lib"], ""),
+    );
+    assert_eq!(texte(&lancer(&racine, &args)), RIEN);
+}
+
+#[test]
+fn REQ020_AC4_module_du_projet_non_atteint() {
+    let racine = base("admin");
+    ecrire(
+        &racine,
+        "projet/com/acme/App.gwt.xml",
+        &module(&["com.google.gwt.user.User"], ENTREE),
+    );
+    ecrire(
+        &racine,
+        "projet/com/acme/admin/Admin.gwt.xml",
+        &module(
+            &["com.google.gwt.user.User"],
+            "  <source path=\"client\"/>\n",
+        ),
+    );
+    ecrire(
+        &racine,
+        "projet/com/acme/admin/client/Panneau.java",
+        "package com.acme.admin.client;\n\nimport java.lang.reflect.Method;\n\npublic class Panneau {}\n",
+    );
+    vue(&racine, "com.acme.admin.client.Panneau", "Panneau");
+    let o = lancer(&racine, &[]);
+    assert_eq!(
+        texte(&o),
+        format!(
+            "com/acme/client/Vue.java:3:8: erreur [type-non-client] type non client : com.acme.admin.client.Panneau{FIN}"
+        )
+    );
+}
+
+#[test]
+fn REQ020_AC6_sans_module_d_entree_tout_compte_et_avertissement() {
+    let racine = base("flat");
+    ecrire(
+        &racine,
+        "projet/com/acme/App.gwt.xml",
+        &module(
+            &["com.google.gwt.user.User"],
+            "  <source path=\"client\"/>\n",
+        ),
+    );
+    ecrire(
+        &racine,
+        "projet/com/acme/client/Vue.java",
+        "package com.acme.client;\n\nimport com.google.gwt.xml.client.XmlParser;\n\npublic class Vue {\n    String s;\n    XmlParser p;\n    Integer i;\n}\n",
+    );
+    let avert = ".:1:1: avertissement [aucun-module-entree] aucun module d'entrée : tous les modules comptent comme code client\n";
+    let o = lancer(&racine, &[]);
+    assert_eq!(
+        texte(&o),
+        format!(
+            "{avert}com/acme/client/Vue.java:8:5: erreur [type-indisponible] type indisponible côté client : Integer\n1 erreur(s), 1 avertissement(s)\n"
+        )
+    );
+    assert_eq!(o.status.code(), Some(1));
+    let json = texte(&lancer(&racine, &["--format", "json"]));
+    assert!(json.contains("\"regle\":\"aucun-module-entree\""), "{json}");
+    assert!(json.contains("\"fichier\":\".\""), "{json}");
+    // Avec une liste de fichiers, l'avertissement n'est pas émis.
+    let fichier = racine.join("projet/com/acme/client/Vue.java");
+    let o = lancer(&racine, &[fichier.to_str().unwrap()]);
+    assert!(!texte(&o).contains("aucun-module-entree"), "{}", texte(&o));
+}
+
+#[test]
+fn REQ020_AC7_cycle_d_heritage_tolere() {
+    let racine = base("cycle");
+    ecrire(
+        &racine,
+        "projet/com/acme/App.gwt.xml",
+        &module(&["com.google.gwt.user.User", "com.acme.A"], ENTREE),
+    );
+    ecrire(
+        &racine,
+        "projet/com/acme/A.gwt.xml",
+        &module(&["com.acme.App"], "  <source path=\"partage\"/>\n"),
+    );
+    ecrire(
+        &racine,
+        "projet/com/acme/partage/Outil.java",
+        "package com.acme.partage;\n\npublic class Outil {}\n",
+    );
+    vue(&racine, "com.acme.partage.Outil", "Outil");
+    let o = lancer(&racine, &[]);
+    assert_eq!(texte(&o), RIEN);
+    assert_eq!(o.status.code(), Some(0));
+}

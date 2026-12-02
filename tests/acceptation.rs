@@ -15,7 +15,7 @@ fn REQ016_AC1_acceptation_sur_le_vrai_fork() {
     std::fs::create_dir_all(&client).unwrap();
     std::fs::write(
         racine.join("projet/com/acme/App.gwt.xml"),
-        "<module>\n  <inherits name=\"com.google.gwt.user.User\"/>\n  <source path=\"client\"/>\n</module>\n",
+        "<module>\n  <inherits name=\"com.google.gwt.user.User\"/>\n  <source path=\"client\"/>\n  <entry-point class=\"com.acme.client.App\"/>\n</module>\n",
     )
     .unwrap();
     std::fs::write(

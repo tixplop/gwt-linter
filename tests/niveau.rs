@@ -99,7 +99,7 @@ fn REQ019_AC5_AC7_REQ012_AC4_langage_non_supporte_par_le_binaire() {
     std::fs::create_dir_all(projet.join("com/acme/server")).unwrap();
     std::fs::write(
         projet.join("com/acme/App.gwt.xml"),
-        "<module>\n  <inherits name=\"com.google.gwt.user.User\"/>\n  <source path=\"client\"/>\n</module>\n",
+        "<module>\n  <inherits name=\"com.google.gwt.user.User\"/>\n  <source path=\"client\"/>\n  <entry-point class=\"com.acme.client.App\"/>\n</module>\n",
     )
     .unwrap();
     std::fs::write(

@@ -88,6 +88,7 @@ mod tests {
                     .collect(),
                 imbriques: vec![],
                 client: false,
+                modules_client: Vec::new(),
                 origine: Origine::Fork,
             },
         );

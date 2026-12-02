@@ -317,6 +317,7 @@ impl Contexte<'_> {
             champs: Vec::new(),
             imbriques: Vec::new(),
             client: false,
+            modules_client: Vec::new(),
             origine: self.origine,
         };
         let mut cur = n.walk();

@@ -1,3 +1,4 @@
 <module>
+  <inherits name="com.google.gwt.emul.JRE"/>
   <source path="client"/>
 </module>

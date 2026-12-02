@@ -3,9 +3,10 @@
 use crate::declarations;
 use crate::gwtxml::{self, Module};
 use crate::sources::Contenu;
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 /// Type dont le nom n'a pas pu être résolu sûrement : aucun signalement ne doit s'y fonder.
 pub const INCONNU: &str = "?";
@@ -60,8 +61,11 @@ pub struct Type {
     pub champs: Vec<Champ>,
     /// Noms qualifiés des types imbriqués directs.
     pub imbriques: Vec<String>,
-    /// Dans un chemin client d'après les `.gwt.xml` de la même source.
+    /// Dans un chemin client : à l'indexation, d'après les `.gwt.xml` de la même source (au moins un
+    /// module) ; `projet::analyser` le recalcule d'après les modules atteints.
     pub client: bool,
+    /// Modules de la même source dont un chemin client couvre ce type.
+    pub modules_client: Vec<String>,
     pub origine: Origine,
 }
 
@@ -87,18 +91,19 @@ impl Methode {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Index {
     pub types: BTreeMap<String, Type>,
-    /// Noms des modules GWT (`paquet.Nom`) trouvés dans la source.
-    pub modules: BTreeSet<String>,
+    /// Modules GWT (`paquet.Nom`) trouvés dans la source, avec les modules qu'ils héritent.
+    pub modules: BTreeMap<String, Vec<String>>,
 }
 
 /// Résultat complet de l'indexation d'une source : index, modules lus, paquets déclarés et
-/// chemins des fichiers Java en code client.
+/// modules couvrant chaque fichier Java.
 #[derive(Debug)]
 pub struct Construit {
     pub index: Index,
     pub modules: Vec<Module>,
     pub paquets: HashSet<String>,
-    pub fichiers_clients: Vec<String>,
+    /// Chemin de chaque fichier Java avec les modules du projet dont un chemin client le couvre.
+    pub fichiers_modules: Vec<(String, Vec<String>)>,
 }
 
 impl Index {
@@ -256,7 +261,9 @@ impl Index {
         for (nom, t) in autre.types {
             self.types.entry(nom).or_insert(t);
         }
-        self.modules.extend(autre.modules);
+        for (nom, herites) in autre.modules {
+            self.modules.entry(nom).or_insert(herites);
+        }
     }
 
     /// Indexe tous les `.java` de `contenu` ; les `.gwt.xml` donnent l'indication client.
@@ -279,8 +286,12 @@ impl Index {
         // Première passe : noms déclarés, pour résoudre les types du même paquet ou de java.lang.
         let mut connus = HashSet::new();
         let mut paquets = HashSet::new();
-        for f in &javas {
-            let d = declarations::extraire(&f.texte, origine, &|_| false);
+        // Parallèle : tenir la limite de 5 s de REQ-016 (5,05 s en séquentiel sur 500 000 lignes).
+        let declares: Vec<_> = javas
+            .par_iter()
+            .map(|f| declarations::extraire(&f.texte, origine, &|_| false))
+            .collect();
+        for d in declares {
             paquets.insert(d.paquet);
             connus.extend(d.types.into_iter().map(|t| t.nom));
         }
@@ -292,32 +303,54 @@ impl Index {
             .collect::<Result<_, _>>()?;
         let mut index = Index::default();
         for m in &modules {
-            index.modules.insert(m.nom());
+            index.modules.insert(m.nom(), m.inherits.clone());
         }
-        let mut fichiers_clients = Vec::new();
-        for f in &javas {
-            let d = declarations::extraire(&f.texte, origine, &|n| {
-                connus.contains(n) || reference.chercher(n).is_some()
-            });
-            let client = gwtxml::est_client(&modules, &f.chemin, &d.paquet).is_some();
-            if client {
-                fichiers_clients.push(f.chemin.clone());
-            }
+        let mut fichiers_modules = Vec::new();
+        // Parallèle : même raison (REQ-016).
+        let analyses: Vec<_> = javas
+            .par_iter()
+            .map(|f| {
+                (
+                    f,
+                    declarations::extraire(&f.texte, origine, &|n| {
+                        connus.contains(n) || reference.chercher(n).is_some()
+                    }),
+                )
+            })
+            .collect();
+        for (f, d) in analyses {
+            let couvrants: Vec<String> = modules
+                .iter()
+                .filter(|m| {
+                    gwtxml::est_client(std::slice::from_ref(m), &f.chemin, &d.paquet).is_some()
+                })
+                .map(Module::nom)
+                .collect();
+            let client = !couvrants.is_empty();
             for mut t in d.types {
                 t.client = client;
-                match index.types.get(&t.nom) {
+                t.modules_client = couvrants.clone();
+                match index.types.get_mut(&t.nom) {
+                    Some(existant) if existant.client && client => {
+                        for m in &couvrants {
+                            if !existant.modules_client.contains(m) {
+                                existant.modules_client.push(m.clone());
+                            }
+                        }
+                    }
                     Some(existant) if existant.client || !client => {}
                     _ => {
                         index.types.insert(t.nom.clone(), t);
                     }
                 }
             }
+            fichiers_modules.push((f.chemin.clone(), couvrants));
         }
         Ok(Construit {
             index,
             modules,
             paquets,
-            fichiers_clients,
+            fichiers_modules,
         })
     }
 }
@@ -429,6 +462,49 @@ mod tests {
         assert!(client("com.google.gwt.user.client.Window"));
         assert!(client("com.google.gwt.user.client.Widget.Etat"));
         assert!(!client("com.google.gwt.dev.Compiler"));
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn REQ001_AC4_modules_couvrant_chaque_type_et_heritage() {
+        let i = index_mini();
+        let couvert = |n: &str| i.chercher(n).unwrap().modules_client.clone();
+        assert_eq!(couvert("java.lang.String"), ["com.google.gwt.emul.JRE"]);
+        assert_eq!(
+            couvert("com.google.gwt.user.client.Window"),
+            ["com.google.gwt.user.User"]
+        );
+        assert!(couvert("com.google.gwt.dev.Compiler").is_empty());
+        assert_eq!(
+            i.modules["com.google.gwt.user.User"],
+            ["com.google.gwt.emul.JRE"]
+        );
+        assert!(i.modules["com.google.gwt.emul.JRE"].is_empty());
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn REQ001_AC4_doublon_reunit_les_modules_des_declarations_clientes() {
+        let contenu = |fichiers: &[(&str, &str)]| Contenu {
+            fichiers: fichiers
+                .iter()
+                .map(|(c, t)| sources::Fichier {
+                    chemin: c.to_string(),
+                    texte: t.to_string(),
+                })
+                .collect(),
+            illisibles: Vec::new(),
+        };
+        let c = contenu(&[
+            ("a/M1.gwt.xml", "<module><source path=\"c\"/></module>"),
+            ("a/M2.gwt.xml", "<module><source path=\"c\"/></module>"),
+            ("a/c/X.java", "package a.c; public class X {}"),
+        ]);
+        let i = Index::construire(&c, Origine::Fork).unwrap();
+        assert_eq!(
+            i.chercher("a.c.X").unwrap().modules_client,
+            ["a.M1", "a.M2"]
+        );
     }
 
     #[test]

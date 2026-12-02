@@ -35,10 +35,11 @@ pub enum Regle {
     LangageNonSupporte,
     ModuleIntrouvable,
     FichierNonAnalysable,
+    AucunModuleEntree,
 }
 
 impl Regle {
-    pub const TOUTES: [Regle; 13] = [
+    pub const TOUTES: [Regle; 14] = [
         Regle::TypeIndisponible,
         Regle::TypeNonClient,
         Regle::MethodeAbsente,
@@ -52,6 +53,7 @@ impl Regle {
         Regle::LangageNonSupporte,
         Regle::ModuleIntrouvable,
         Regle::FichierNonAnalysable,
+        Regle::AucunModuleEntree,
     ];
 
     pub fn identifiant(self) -> &'static str {
@@ -69,12 +71,15 @@ impl Regle {
             Regle::LangageNonSupporte => "langage-non-supporte",
             Regle::ModuleIntrouvable => "module-introuvable",
             Regle::FichierNonAnalysable => "fichier-non-analysable",
+            Regle::AucunModuleEntree => "aucun-module-entree",
         }
     }
 
     pub fn niveau(self) -> Niveau {
         match self {
-            Regle::ModuleIntrouvable | Regle::FichierNonAnalysable => Niveau::Avertissement,
+            Regle::ModuleIntrouvable | Regle::FichierNonAnalysable | Regle::AucunModuleEntree => {
+                Niveau::Avertissement
+            }
             _ => Niveau::Erreur,
         }
     }
@@ -245,6 +250,7 @@ mod tests {
             ("langage-non-supporte", Niveau::Erreur),
             ("module-introuvable", Niveau::Avertissement),
             ("fichier-non-analysable", Niveau::Avertissement),
+            ("aucun-module-entree", Niveau::Avertissement),
         ];
         let obtenu: Vec<_> = Regle::TOUTES
             .iter()

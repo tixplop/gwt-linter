@@ -1,4 +1,5 @@
 <module>
   <inherits name="com.google.gwt.user.User"/>
   <inherits name="com.acme.Absent"/>
+  <entry-point class="com.acme.client.App"/>
 </module>

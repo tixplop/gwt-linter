@@ -62,6 +62,7 @@ Règles :
   Avertissements (ne changent pas le code retour) :
     module-introuvable       module hérité absent
     fichier-non-analysable   fichier non UTF-8
+    aucun-module-entree      aucun <entry-point> : tous les modules comptent comme code client
 ";
 
 /// Vérifie le code client GWT d'un projet contre le fork GWT.

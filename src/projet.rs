@@ -1,6 +1,6 @@
 //! Analyse d'un projet : fichiers clients, vérifications, avertissements.
 
-use crate::gwtxml::{deduire_paquet, est_client};
+use crate::gwtxml::{atteints, deduire_paquet, est_client};
 use crate::index::{Index, Origine};
 use crate::rapport::{Diagnostic, Rapport, Regle};
 use crate::sources::{self, Contenu};
@@ -128,23 +128,53 @@ fn relatif_au_projet(projet: &Path, fichier: &Path) -> Option<String> {
 }
 
 /// Analyse le projet. `reference` : index du fork et des bibliothèques. `fichiers` : si non vide,
-/// le rapport se limite à ces fichiers.
+/// le rapport se limite à ces fichiers. `depart` : modules de départ ; vide, ce sont les modules
+/// d'entrée du projet, et sans eux tous les modules comptent comme code client.
 pub fn analyser(
     projet: &Path,
     reference: Index,
     fichiers: &[PathBuf],
     niveau_java: Option<u32>,
+    depart: &[String],
 ) -> Result<Rapport, String> {
     let contenu: Contenu = sources::lire(projet)?;
     let construit = Index::construire_complet(&contenu, Origine::Projet, &reference)?;
     let mut index = reference;
     let modules_connus: HashSet<String> = index
         .modules
-        .iter()
+        .keys()
         .cloned()
         .chain(construit.modules.iter().map(|m| m.nom()))
         .collect();
     index.fusionner(construit.index);
+
+    let depart: Vec<String> = if depart.is_empty() {
+        construit
+            .modules
+            .iter()
+            .filter(|m| m.entree)
+            .map(|m| m.nom())
+            .collect()
+    } else {
+        depart.to_vec()
+    };
+    let a_plat = depart.is_empty();
+    let atteints = atteints(&depart, &index.modules);
+    if let Some(inconnu) = depart.iter().find(|n| !index.modules.contains_key(*n)) {
+        return Err(format!("module introuvable : {inconnu}"));
+    }
+    if !a_plat {
+        for t in index.types.values_mut() {
+            t.client = t.modules_client.iter().any(|m| atteints.contains(m));
+        }
+    }
+    // Modules du projet qui comptent : tous à plat, sinon les modules atteints.
+    let modules_comptes: Vec<_> = construit
+        .modules
+        .iter()
+        .filter(|m| a_plat || atteints.contains(&m.nom()))
+        .cloned()
+        .collect();
 
     let mut diagnostics = Vec::new();
     let limite: Option<HashSet<String>> = (!fichiers.is_empty()).then(|| {
@@ -154,6 +184,16 @@ pub fn analyser(
             .collect()
     });
     let retenu = |chemin: &str| limite.as_ref().is_none_or(|l| l.contains(chemin));
+
+    if a_plat && limite.is_none() {
+        diagnostics.push(Diagnostic {
+            fichier: ".".into(),
+            ligne: 1,
+            colonne: 1,
+            regle: Regle::AucunModuleEntree,
+            message: "aucun module d'entrée : tous les modules comptent comme code client".into(),
+        });
+    }
 
     if limite.is_none() {
         for m in &construit.modules {
@@ -175,12 +215,17 @@ pub fn analyser(
     for chemin in contenu.illisibles.iter().filter(|c| c.ends_with(".java")) {
         let dossier = chemin.rsplit_once('/').map_or("", |(d, _)| d);
         let paquet = deduire_paquet(dossier, &construit.paquets);
-        if retenu(chemin) && est_client(&construit.modules, chemin, &paquet).is_some() {
+        if retenu(chemin) && est_client(&modules_comptes, chemin, &paquet).is_some() {
             diagnostics.push(non_analysable(chemin, 1, 1));
         }
     }
 
-    let clients: HashSet<&String> = construit.fichiers_clients.iter().collect();
+    let clients: HashSet<&String> = construit
+        .fichiers_modules
+        .iter()
+        .filter(|(_, ms)| ms.iter().any(|m| a_plat || atteints.contains(m)))
+        .map(|(c, _)| c)
+        .collect();
     let a_analyser: Vec<_> = contenu
         .fichiers
         .iter()

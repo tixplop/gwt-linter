@@ -147,6 +147,11 @@ Avertissements (ne changent pas le code retour) :
 
 - `module-introuvable` : module hérité absent.
 - `fichier-non-analysable` : fichier non UTF-8.
+- `aucun-module-entree` : aucun module du projet ne déclare d'`<entry-point>` : tous les modules comptent comme code client (fichier `.`, ligne 1) ; non émis si des fichiers sont donnés.
+
+### Modules d'entrée et code client
+
+Les modules d'entrée sont les modules du projet qui déclarent un `<entry-point class="…"/>`. Seuls les `source` et `super-source` des modules atteints (modules d'entrée, puis leurs `inherits` de proche en proche, dans le projet, le fork et les `--lib`) définissent le code client. Un type couvert seulement par un module non hérité (par exemple `com.google.gwt.xml.XML`) est signalé `type-non-client`, et les fichiers d'un module du projet non atteint ne sont pas vérifiés. Un cycle d'héritage est toléré. Sans module d'entrée, tous les modules comptent (mode à plat) et l'avertissement `aucun-module-entree` est émis.
 
 ### Constructions vérifiées par `langage-non-supporte`
 

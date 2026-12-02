@@ -45,7 +45,7 @@ fn REQ016_AC1_cinq_cent_mille_lignes_en_moins_de_cinq_secondes() {
     std::fs::create_dir_all(&client).unwrap();
     std::fs::write(
         projet.join("com/acme/App.gwt.xml"),
-        "<module>\n  <inherits name=\"com.google.gwt.user.User\"/>\n  <source path=\"client\"/>\n</module>\n",
+        "<module>\n  <inherits name=\"com.google.gwt.user.User\"/>\n  <source path=\"client\"/>\n  <entry-point class=\"com.acme.client.App\"/>\n</module>\n",
     )
     .unwrap();
     let mut lignes = 0;
