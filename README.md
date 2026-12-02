@@ -4,11 +4,23 @@ Vérifie le code client d'un projet GWT contre un fork de GWT (sources de l'ému
 
 ## Installation
 
-### Binaire Linux (page Releases)
-
-Sur la page Releases du dépôt GitHub, téléchargez `gwt-fork-linter-<version>-x86_64-linux.tar.gz` (Linux x86_64, binaire statique), puis :
+### Script d'installation
 
 ```
+curl -fsSL https://raw.githubusercontent.com/tixplop/gwt-linter/master/install.sh | sh
+```
+
+Le script installe la dernière release (Linux x86_64) dans `~/.local/bin`, après avoir vérifié sa somme de contrôle. Deux variables l'adaptent :
+
+- `GWT_FORK_LINTER_VERSION` : version à installer (par exemple `v0.3.0`) au lieu de la dernière.
+- `GWT_FORK_LINTER_INSTALL_DIR` : dossier d'installation (créé s'il manque) au lieu de `~/.local/bin`.
+
+### Binaire Linux (page Releases)
+
+Sur la page Releases du dépôt GitHub, téléchargez `gwt-fork-linter-<version>-x86_64-linux.tar.gz` (Linux x86_64, binaire statique) et son fichier `.sha256`, puis :
+
+```
+sha256sum -c gwt-fork-linter-<version>-x86_64-linux.tar.gz.sha256
 tar xzf gwt-fork-linter-<version>-x86_64-linux.tar.gz
 cp gwt-fork-linter-<version>-x86_64-linux/gwt-fork-linter ~/.local/bin/
 ```

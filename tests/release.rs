@@ -43,3 +43,12 @@ fn req017_ac4_readme_installation_et_publication() {
     assert!(r.contains("Publier une version"));
     assert!(r.contains("git tag v"));
 }
+
+#[test]
+fn req017_ac5_somme_de_controle() {
+    let w = lire(".github/workflows/release.yml");
+    assert!(w.contains("sha256sum"));
+    assert!(w.contains("gwt-fork-linter-${GITHUB_REF_NAME}-x86_64-linux.tar.gz.sha256"));
+    let r = lire("README.md");
+    assert!(r.contains("sha256sum -c"));
+}
