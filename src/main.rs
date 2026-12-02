@@ -29,7 +29,7 @@ fn main() {
     for lib in &cli.lib {
         index.fusionner(index_ou_sortie(lib, Origine::Bibliotheque, "lib", &cli));
     }
-    let rapport = projet::analyser(&cli.project, index, &cli.files, niveau_java, &[])
+    let rapport = projet::analyser(&cli.project, index, &cli.files, niveau_java, &cli.module)
         .unwrap_or_else(|e| {
             eprintln!("erreur : {e}");
             std::process::exit(2);

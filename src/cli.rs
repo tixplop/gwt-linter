@@ -13,13 +13,14 @@ pub enum Format {
 const AIDE: &str = "\
 Vérifie le code client GWT d'un projet contre le fork GWT : types, méthodes, champs et références JSNI absents du fork.
 
-Utilisation : gwt-fork-linter --fork <chemin> [--lib <chemin>]… [--project <dossier>] [--gwt-version <version>] [--format text|json] [--cache-dir <dossier>] [--verbose] [fichiers…]
+Utilisation : gwt-fork-linter --fork <chemin> [--lib <chemin>]… [--project <dossier>] [--gwt-version <version>] [--module <nom>]… [--format text|json] [--cache-dir <dossier>] [--verbose] [fichiers…]
 
 Options :
   --fork <chemin>          Dossier ou jar de sources du fork GWT (obligatoire)
   --lib <chemin>           Source de référence supplémentaire, dossier ou jar (répétable)
   --project <dossier>      Dossier du projet à vérifier (défaut : `.`, le dossier courant)
   --gwt-version <version>  Version de GWT du fork, d'où le niveau Java accepté, par exemple `2.8.2` (sans défaut : détecté dans le fork par `SourceLevel` si possible)
+  --module <nom>           Module de départ à la place de ceux qui déclarent un `<entry-point>` (répétable, sans défaut)
   --format <format>        Format du rapport : `text` (défaut) ou `json`
   --cache-dir <dossier>    Dossier du cache de l'index (défaut : `$XDG_CACHE_HOME/gwt-fork-linter/`, sinon `~/.cache/gwt-fork-linter/`)
   --verbose                Affiche des détails sur la progression
@@ -84,6 +85,9 @@ pub struct Cli {
     /// Version de GWT du fork (niveau Java accepté)
     #[arg(long, value_parser = niveau::depuis_version_gwt)]
     pub gwt_version: Option<u32>,
+    /// Module de départ (répétable)
+    #[arg(long)]
+    pub module: Vec<String>,
     /// Format du rapport
     #[arg(long, value_enum, default_value = "text")]
     pub format: Format,

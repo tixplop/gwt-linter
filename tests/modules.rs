@@ -237,3 +237,45 @@ fn REQ020_AC7_cycle_d_heritage_tolere() {
     assert_eq!(texte(&o), RIEN);
     assert_eq!(o.status.code(), Some(0));
 }
+
+#[test]
+fn REQ020_AC5_option_module_remplace_les_modules_d_entree() {
+    let racine = base("option");
+    let xml = "com.google.gwt.xml.client.XmlParser";
+    vue(&racine, xml, "XmlParser");
+    // Aucun <entry-point> dans le module du projet.
+    ecrire(
+        &racine,
+        "projet/com/acme/App.gwt.xml",
+        &module(
+            &["com.google.gwt.user.User"],
+            "  <source path=\"client\"/>\n",
+        ),
+    );
+    let o = lancer(&racine, &["--module", "com.acme.App"]);
+    assert_eq!(
+        texte(&o),
+        format!(
+            "com/acme/client/Vue.java:3:8: erreur [type-non-client] type non client : {xml}{FIN}"
+        )
+    );
+    assert_eq!(o.status.code(), Some(1));
+    // Modules répétés : ceux du fork s'additionnent.
+    let o = lancer(
+        &racine,
+        &[
+            "--module",
+            "com.acme.App",
+            "--module",
+            "com.google.gwt.xml.XML",
+        ],
+    );
+    assert_eq!(texte(&o), RIEN);
+    // Module introuvable.
+    let o = lancer(&racine, &["--module", "com.acme.Absent"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8(o.stderr).unwrap(),
+        "erreur : module introuvable : com.acme.Absent\n"
+    );
+}
