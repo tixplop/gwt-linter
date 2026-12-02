@@ -32,12 +32,13 @@ pub enum Regle {
     JsniSignatureInvalide,
     JsniArite,
     SyntaxeInvalide,
+    LangageNonSupporte,
     ModuleIntrouvable,
     FichierNonAnalysable,
 }
 
 impl Regle {
-    pub const TOUTES: [Regle; 12] = [
+    pub const TOUTES: [Regle; 13] = [
         Regle::TypeIndisponible,
         Regle::TypeNonClient,
         Regle::MethodeAbsente,
@@ -48,6 +49,7 @@ impl Regle {
         Regle::JsniSignatureInvalide,
         Regle::JsniArite,
         Regle::SyntaxeInvalide,
+        Regle::LangageNonSupporte,
         Regle::ModuleIntrouvable,
         Regle::FichierNonAnalysable,
     ];
@@ -64,6 +66,7 @@ impl Regle {
             Regle::JsniSignatureInvalide => "jsni-signature-invalide",
             Regle::JsniArite => "jsni-arite",
             Regle::SyntaxeInvalide => "syntaxe-invalide",
+            Regle::LangageNonSupporte => "langage-non-supporte",
             Regle::ModuleIntrouvable => "module-introuvable",
             Regle::FichierNonAnalysable => "fichier-non-analysable",
         }
@@ -239,6 +242,7 @@ mod tests {
             ("jsni-signature-invalide", Niveau::Erreur),
             ("jsni-arite", Niveau::Erreur),
             ("syntaxe-invalide", Niveau::Erreur),
+            ("langage-non-supporte", Niveau::Erreur),
             ("module-introuvable", Niveau::Avertissement),
             ("fichier-non-analysable", Niveau::Avertissement),
         ];

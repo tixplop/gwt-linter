@@ -5,7 +5,7 @@
 
 use super::portee::{Portee, Resolution};
 use super::types::aplatir;
-use super::{corps_anonyme, corps_nomme, nom_sans_arguments};
+use super::{corps_anonyme, corps_nomme, nom_sans_arguments, texte};
 use crate::index::{Recherche, Type};
 use tree_sitter::Node;
 
@@ -26,10 +26,6 @@ pub(super) fn nb_arguments(args: Node) -> usize {
     args.named_children(&mut args.walk())
         .filter(|c| !c.is_extra())
         .count()
-}
-
-fn texte<'t>(n: Node, src: &'t str) -> &'t str {
-    n.utf8_text(src.as_bytes()).unwrap_or("")
 }
 
 type Declaration<'t> = (Node<'t>, Option<Node<'t>>);

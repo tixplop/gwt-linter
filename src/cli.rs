@@ -58,6 +58,7 @@ Règles :
     jsni-membre-absent       membre absent dans une référence JSNI
     jsni-signature-invalide  signature invalide dans une référence JSNI
     jsni-arite               nombre d'arguments incorrect dans une référence JSNI
+    langage-non-supporte     fonction du langage Java que la version de GWT du fork n'accepte pas
   Avertissements (ne changent pas le code retour) :
     module-introuvable       module hérité absent
     fichier-non-analysable   fichier non UTF-8

@@ -90,3 +90,47 @@ fn REQ019_AC2_version_illisible_ou_trop_ancienne() {
         assert!(e.contains(v), "{e}");
     }
 }
+
+#[test]
+fn REQ019_AC5_AC7_REQ012_AC4_langage_non_supporte_par_le_binaire() {
+    let (racine, fork) = fork("langage", false);
+    let projet = racine.join("projet");
+    std::fs::create_dir_all(projet.join("com/acme/client")).unwrap();
+    std::fs::create_dir_all(projet.join("com/acme/server")).unwrap();
+    std::fs::write(
+        projet.join("com/acme/App.gwt.xml"),
+        "<module>\n  <inherits name=\"com.google.gwt.user.User\"/>\n  <source path=\"client\"/>\n</module>\n",
+    )
+    .unwrap();
+    std::fs::write(
+        projet.join("com/acme/client/Vue.java"),
+        "package com.acme.client;\n\npublic class Vue {\n    void m() {\n        var v = 1;\n    }\n}\nrecord P(int x) { }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        projet.join("com/acme/server/Dao.java"),
+        "package com.acme.server;\n\nrecord Q(int x) { }\n",
+    )
+    .unwrap();
+    let o = lancer(&racine, &fork, &["--gwt-version", "2.8.2"]);
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout),
+        "com/acme/client/Vue.java:5:9: erreur [langage-non-supporte] var pour une variable locale : Java 10 requis, le fork accepte Java 8\n\
+         com/acme/client/Vue.java:8:1: erreur [langage-non-supporte] record : Java 16 requis, le fork accepte Java 8\n\
+         2 erreur(s), 0 avertissement(s)\n"
+    );
+    assert_eq!(o.status.code(), Some(1));
+    let j = lancer(
+        &racine,
+        &fork,
+        &["--gwt-version", "2.8.2", "--format", "json"],
+    );
+    assert_eq!(j.status.code(), Some(1));
+    let json = String::from_utf8_lossy(&j.stdout);
+    assert_eq!(
+        json.matches("\"regle\":\"langage-non-supporte\"").count(),
+        2,
+        "{json}"
+    );
+    assert!(json.contains("\"erreurs\":2"), "{json}");
+}

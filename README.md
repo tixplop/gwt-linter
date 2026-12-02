@@ -140,12 +140,25 @@ Erreurs :
 - `methode-absente` : méthode absente du type.
 - `champ-absent` : champ absent du type.
 - `arite-methode` : aucune méthode du type n'accepte ce nombre d'arguments.
+- `langage-non-supporte` : construction du langage Java que le fork n'accepte pas (voir ci-dessous) ; inactive si le niveau Java du fork est inconnu.
 - `jsni-type-introuvable`, `jsni-membre-absent`, `jsni-signature-invalide`, `jsni-arite` : mêmes contrôles sur les références `@type::membre(sig)(args)` des blocs JSNI.
 
 Avertissements (ne changent pas le code retour) :
 
 - `module-introuvable` : module hérité absent.
 - `fichier-non-analysable` : fichier non UTF-8.
+
+### Constructions vérifiées par `langage-non-supporte`
+
+Le niveau accepté vient de `--gwt-version` (GWT 2.8 → Java 8 ; 2.9 à 2.11 → Java 11 ; 2.12 et plus → Java 17) ou, à défaut, de l'enum `SourceLevel` du fork. Une construction est signalée si elle demande un niveau supérieur :
+
+- Java 9 : méthode privée d'interface, variable existante dans `try (r)`, diamant sur classe anonyme.
+- Java 10 : `var` pour une variable locale. Java 11 : `var` pour un paramètre de lambda.
+- Java 14 : switch avec flèche, `yield`, plusieurs valeurs dans un `case`. Java 15 : bloc de texte.
+- Java 16 : `record`, motif dans `instanceof`. Java 17 : classe scellée (`sealed`, `non-sealed`, `permits`).
+- Java 21 : motif dans un switch, motif de record. Java 22 : variable anonyme `_`.
+
+Rien n'est signalé dans un élément `@GwtIncompatible`, un commentaire ou une chaîne.
 
 ## Cache
 

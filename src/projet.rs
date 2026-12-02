@@ -41,6 +41,7 @@ pub const VERIFICATIONS: &[Verification] = &[
     verif::types::verifier,
     verif::membres::verifier,
     verif::jsni::verifier,
+    verif::langage::verifier,
 ];
 
 /// Position (ligne, colonne, à partir de 1, en caractères) d'un octet du texte.

@@ -1,5 +1,6 @@
 //! Résolution d'un nom de type écrit dans un fichier client.
 
+use super::texte;
 use super::{ContexteFichier, est_type};
 use crate::declarations::{lire_import, qualifier};
 use crate::index::{Index, Type};
@@ -36,10 +37,6 @@ pub struct Portee<'a> {
     /// Types englobants (noms qualifiés), le plus externe d'abord.
     pub(super) englobants: Vec<String>,
     pub(super) variables_type: Vec<String>,
-}
-
-fn texte<'t>(n: Node, src: &'t str) -> &'t str {
-    n.utf8_text(src.as_bytes()).unwrap_or("")
 }
 
 fn nom_importe(n: Node) -> Option<Node> {

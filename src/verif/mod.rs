@@ -2,6 +2,7 @@
 //! éléments `@GwtIncompatible`, et tient la pile des portées.
 
 pub mod jsni;
+pub mod langage;
 pub mod membres;
 pub mod portee;
 pub mod receveurs;
@@ -18,6 +19,10 @@ use tree_sitter::Node;
 pub struct Parcours<'a> {
     pub portee: Portee<'a>,
     pub ignores: HashSet<String>,
+}
+
+pub(super) fn texte<'t>(n: Node, src: &'t str) -> &'t str {
+    n.utf8_text(src.as_bytes()).unwrap_or("")
 }
 
 pub(crate) fn est_type(kind: &str) -> bool {
@@ -103,9 +108,14 @@ fn marcher<'a>(
     visiteur: Visiteur<'_, 'a>,
     ignores: &mut HashSet<String>,
 ) {
+    if n.kind() == "string_literal" {
+        // Contenu sauté, mais le visiteur voit le littéral (bloc de texte, REQ-019).
+        visiteur(n, portee);
+        return;
+    }
     if matches!(
         n.kind(),
-        "line_comment" | "block_comment" | "string_literal" | "character_literal"
+        "line_comment" | "block_comment" | "character_literal"
     ) {
         return;
     }
