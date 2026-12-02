@@ -2,17 +2,12 @@
 
 mod commun;
 
+use commun::ecrire;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const FIN: &str = "\n1 erreur(s), 0 avertissement(s)\n";
 const RIEN: &str = "0 erreur(s), 0 avertissement(s)\n";
-
-fn ecrire(racine: &Path, chemin: &str, texte: &str) {
-    let f = racine.join(chemin);
-    std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-    std::fs::write(f, texte).unwrap();
-}
 
 /// Dossier neuf du test avec un fork (mini-fork et module `com.google.gwt.xml.XML`).
 fn base(nom: &str) -> PathBuf {

@@ -46,7 +46,7 @@ git push origin v<version>
 
 ```
 gwt-fork-linter --fork <dossier-ou-jar> [--lib <dossier-ou-jar>]… [--project <dossier>]
-                [--gwt-version <version>] [--module <nom>]… [--format text|json] [--cache-dir <dossier>] [--verbose] [fichiers…]
+                [--gwt-version <version>] [--module <nom>]… [--verifier-libs] [--libs-strictes] [--format text|json] [--cache-dir <dossier>] [--verbose] [fichiers…]
 ```
 
 - `--fork` (obligatoire) : dossier ou jar de sources du fork GWT.
@@ -54,6 +54,8 @@ gwt-fork-linter --fork <dossier-ou-jar> [--lib <dossier-ou-jar>]… [--project <
 - `--project` : dossier du projet (défaut : dossier courant).
 - `--gwt-version` : version de GWT du fork (`2.8.2`, `2.11.0-acme`…), d'où le niveau Java accepté : 2.8 → Java 8 ; 2.9 à 2.11 → Java 11 ; 2.12 et plus → Java 17. Sans l'option, le niveau est le plus grand `JAVA<n>` de l'enum `com.google.gwt.dev.util.arg.SourceLevel` si le fork la contient ; sinon il est inconnu. Version illisible ou inférieure à 2.8 : code 2.
 - `--module` : module de départ (nom qualifié, `com.acme.App`) à la place de ceux qui déclarent un `<entry-point>` ; répétable, sans défaut. Peut nommer un module du projet, du fork ou d'une bibliothèque ; un nom inconnu : `erreur : module introuvable : <nom>`, code 2.
+- `--verifier-libs` : vérifie aussi le code client des `--lib` : les fichiers Java sous un chemin client d'un module atteint passent les mêmes vérifications que le projet. Le fork n'est jamais vérifié ; sans effet si des fichiers sont donnés. Le chemin affiché est `<lib tel que donné>!/<chemin interne>` pour un jar (`libs/foo.jar!/com/foo/client/A.java`) et `<lib>/<chemin interne>` pour un dossier. Ces diagnostics sont des avertissements, quelle que soit la règle. Les sources des bibliothèques sont relues à chaque lancement.
+- `--libs-strictes` : avec `--verifier-libs`, ces diagnostics sont des erreurs (code retour 1). Sans effet seul.
 - `--format` : `text` (défaut) ou `json`.
 - `--cache-dir` : dossier du cache de l'index.
 - `--verbose` : détails sur la progression.

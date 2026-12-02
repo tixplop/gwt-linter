@@ -29,11 +29,22 @@ fn main() {
     for lib in &cli.lib {
         index.fusionner(index_ou_sortie(lib, Origine::Bibliotheque, "lib", &cli));
     }
-    let rapport = projet::analyser(&cli.project, index, &cli.files, niveau_java, &cli.module)
-        .unwrap_or_else(|e| {
-            eprintln!("erreur : {e}");
-            std::process::exit(2);
-        });
+    let verif_libs = cli.verifier_libs.then_some(projet::VerifLibs {
+        libs: &cli.lib,
+        strictes: cli.libs_strictes,
+    });
+    let rapport = projet::analyser(
+        &cli.project,
+        index,
+        &cli.files,
+        niveau_java,
+        &cli.module,
+        verif_libs,
+    )
+    .unwrap_or_else(|e| {
+        eprintln!("erreur : {e}");
+        std::process::exit(2);
+    });
     let sortie = match cli.format {
         cli::Format::Text => rapport.texte(),
         cli::Format::Json => rapport.json(),

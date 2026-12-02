@@ -127,6 +127,8 @@ fn REQ014_AC7_AC8_AC9_aide_complete_en_francais() {
             "--project",
             "--gwt-version",
             "--module",
+            "--verifier-libs",
+            "--libs-strictes",
             "--format",
             "--cache-dir",
             "--verbose",
@@ -177,6 +179,6 @@ fn REQ014_AC1_ligne_d_utilisation() {
     let ligne = s.lines().find(|l| l.starts_with("Utilisation :")).unwrap();
     assert_eq!(
         ligne,
-        "Utilisation : gwt-fork-linter --fork <chemin> [--lib <chemin>]… [--project <dossier>] [--gwt-version <version>] [--module <nom>]… [--format text|json] [--cache-dir <dossier>] [--verbose] [fichiers…]"
+        "Utilisation : gwt-fork-linter --fork <chemin> [--lib <chemin>]… [--project <dossier>] [--gwt-version <version>] [--module <nom>]… [--verifier-libs] [--libs-strictes] [--format text|json] [--cache-dir <dossier>] [--verbose] [fichiers…]"
     );
 }

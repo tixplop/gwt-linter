@@ -104,11 +104,13 @@ pub struct Diagnostic {
     pub colonne: usize,
     pub regle: Regle,
     pub message: String,
+    /// Niveau qui remplace celui de la règle (code d'une bibliothèque, `--verifier-libs`).
+    pub niveau_impose: Option<Niveau>,
 }
 
 impl Diagnostic {
     pub fn niveau(&self) -> Niveau {
-        self.regle.niveau()
+        self.niveau_impose.unwrap_or_else(|| self.regle.niveau())
     }
 }
 
@@ -218,7 +220,27 @@ mod tests {
             colonne,
             regle,
             message: "m".into(),
+            niveau_impose: None,
         }
+    }
+
+    #[test]
+    fn REQ024_AC4_niveau_impose_compte_et_code_retour() {
+        let mut d = diag("a/B.java", 1, 1, Regle::TypeIndisponible);
+        d.niveau_impose = Some(Niveau::Avertissement);
+        let r = Rapport::nouveau(vec![d.clone()]);
+        assert_eq!(
+            (r.erreurs(), r.avertissements(), r.code_retour()),
+            (0, 1, 0)
+        );
+        assert!(r.texte().contains("avertissement [type-indisponible]"));
+        assert!(r.json().contains("\"niveau\":\"avertissement\""));
+        d.niveau_impose = Some(Niveau::Erreur);
+        let r = Rapport::nouveau(vec![d, diag("a/C.java", 1, 1, Regle::SourceVide)]);
+        assert_eq!(
+            (r.erreurs(), r.avertissements(), r.code_retour()),
+            (1, 1, 1)
+        );
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use crate::gwtxml::{Module, atteints, couvre, cycle, deduire_paquet, est_client};
 use crate::index::{Index, Origine};
-use crate::rapport::{Diagnostic, Rapport, Regle};
+use crate::rapport::{Diagnostic, Niveau, Rapport, Regle};
 use crate::sources::{self, Contenu};
 use crate::verif;
 use rayon::prelude::*;
@@ -30,6 +30,7 @@ impl ContexteFichier<'_> {
             colonne,
             regle,
             message,
+            niveau_impose: None,
         }
     }
 }
@@ -70,6 +71,7 @@ fn non_analysable(chemin: &str, ligne: usize, colonne: usize) -> Diagnostic {
         colonne,
         regle: Regle::FichierNonAnalysable,
         message: "fichier non analysable".into(),
+        niveau_impose: None,
     }
 }
 
@@ -95,6 +97,7 @@ fn analyser_fichier(
             colonne,
             regle: Regle::SyntaxeInvalide,
             message: "erreur de syntaxe".into(),
+            niveau_impose: None,
         });
     }
     let ctx = ContexteFichier {
@@ -127,6 +130,77 @@ fn relatif_au_projet(projet: &Path, fichier: &Path) -> Option<String> {
     )
 }
 
+/// Vérification du code client des bibliothèques (`--verifier-libs`).
+pub struct VerifLibs<'a> {
+    /// Les `--lib`, tels que donnés.
+    pub libs: &'a [PathBuf],
+    /// `--libs-strictes` : diagnostics en erreur au lieu d'avertissement.
+    pub strictes: bool,
+}
+
+/// Fichiers couverts par un module compté : tous à plat, sinon ceux d'un module atteint.
+fn fichiers_clients<'a>(
+    fichiers_modules: &'a [(String, Vec<String>)],
+    a_plat: bool,
+    atteints: &HashSet<String>,
+) -> HashSet<&'a String> {
+    fichiers_modules
+        .iter()
+        .filter(|(_, ms)| ms.iter().any(|m| a_plat || atteints.contains(m)))
+        .map(|(c, _)| c)
+        .collect()
+}
+
+/// Chemin affiché d'un fichier d'une bibliothèque : `<lib>!/<interne>` (jar) ou `<lib>/<interne>`.
+fn chemin_lib(lib: &Path, dossier: bool, interne: &str) -> String {
+    let lib_texte = lib.to_string_lossy();
+    if dossier {
+        format!("{}/{interne}", lib_texte.trim_end_matches('/'))
+    } else {
+        format!("{lib_texte}!/{interne}")
+    }
+}
+
+/// Diagnostics du code client des bibliothèques atteintes, au niveau imposé.
+fn analyser_libs(
+    verif: &VerifLibs,
+    index: &Index,
+    a_plat: bool,
+    atteints: &HashSet<String>,
+    niveau_java: Option<u32>,
+) -> Result<Vec<Diagnostic>, String> {
+    let niveau = if verif.strictes {
+        Niveau::Erreur
+    } else {
+        Niveau::Avertissement
+    };
+    let mut diagnostics = Vec::new();
+    for lib in verif.libs {
+        let dossier = lib.is_dir();
+        let contenu = sources::lire(lib)?;
+        let construit = Index::construire_complet(&contenu, Origine::Bibliotheque, index)?;
+        let clients = fichiers_clients(&construit.fichiers_modules, a_plat, atteints);
+        let analyses: Vec<Vec<Diagnostic>> = contenu
+            .fichiers
+            .par_iter()
+            .filter(|f| clients.contains(&f.chemin))
+            .map(|f| {
+                analyser_fichier(
+                    &chemin_lib(lib, dossier, &f.chemin),
+                    &f.texte,
+                    index,
+                    niveau_java,
+                )
+            })
+            .collect();
+        for mut d in analyses.into_iter().flatten() {
+            d.niveau_impose = Some(niveau);
+            diagnostics.push(d);
+        }
+    }
+    Ok(diagnostics)
+}
+
 /// Analyse le projet. `reference` : index du fork et des bibliothèques. `fichiers` : si non vide,
 /// le rapport se limite à ces fichiers. `depart` : modules de départ ; vide, ce sont les modules
 /// d'entrée du projet, et sans eux tous les modules comptent comme code client.
@@ -136,6 +210,7 @@ pub fn analyser(
     fichiers: &[PathBuf],
     niveau_java: Option<u32>,
     depart: &[String],
+    verif_libs: Option<VerifLibs>,
 ) -> Result<Rapport, String> {
     let contenu: Contenu = sources::lire(projet)?;
     let construit = Index::construire_complet(&contenu, Origine::Projet, &reference)?;
@@ -192,6 +267,7 @@ pub fn analyser(
             colonne: 1,
             regle: Regle::AucunModuleEntree,
             message: "aucun module d'entrée : tous les modules comptent comme code client".into(),
+            niveau_impose: None,
         });
     }
 
@@ -221,12 +297,7 @@ pub fn analyser(
         }
     }
 
-    let clients: HashSet<&String> = construit
-        .fichiers_modules
-        .iter()
-        .filter(|(_, ms)| ms.iter().any(|m| a_plat || atteints.contains(m)))
-        .map(|(c, _)| c)
-        .collect();
+    let clients = fichiers_clients(&construit.fichiers_modules, a_plat, &atteints);
     let a_analyser: Vec<_> = contenu
         .fichiers
         .iter()
@@ -238,6 +309,15 @@ pub fn analyser(
         .map(|f| analyser_fichier(&f.chemin, &f.texte, index, niveau_java))
         .collect();
     diagnostics.extend(analyses.into_iter().flatten());
+    if let Some(verif) = verif_libs.filter(|_| limite.is_none()) {
+        diagnostics.extend(analyser_libs(
+            &verif,
+            index,
+            a_plat,
+            &atteints,
+            niveau_java,
+        )?);
+    }
     Ok(Rapport::nouveau(diagnostics))
 }
 
@@ -259,6 +339,7 @@ fn avertissements_gwt_xml(
             colonne,
             regle,
             message,
+            niveau_impose: None,
         };
         for (nom, pos) in m.inherits.iter().zip(&m.positions_inherits) {
             if !modules_connus.contains(nom) {

@@ -1,15 +1,12 @@
 #![allow(non_snake_case)]
 
+mod commun;
+
+use commun::ecrire;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const MODULE: &str = "<module>\n  <inherits name=\"com.google.gwt.user.User\"/>\n  <source path=\"client\"/>\n  <entry-point class=\"com.acme.client.App\"/>\n</module>\n";
-
-fn ecrire(racine: &Path, chemin: &str, texte: &str) {
-    let f = racine.join(chemin);
-    std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-    std::fs::write(f, texte).unwrap();
-}
 
 /// Dossier neuf du test, avec un projet `projet/` (module `com.acme.App`).
 fn projet(nom: &str, module: &str) -> PathBuf {

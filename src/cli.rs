@@ -13,7 +13,7 @@ pub enum Format {
 const AIDE: &str = "\
 Vérifie le code client GWT d'un projet contre le fork GWT : types, méthodes, champs et références JSNI absents du fork.
 
-Utilisation : gwt-fork-linter --fork <chemin> [--lib <chemin>]… [--project <dossier>] [--gwt-version <version>] [--module <nom>]… [--format text|json] [--cache-dir <dossier>] [--verbose] [fichiers…]
+Utilisation : gwt-fork-linter --fork <chemin> [--lib <chemin>]… [--project <dossier>] [--gwt-version <version>] [--module <nom>]… [--verifier-libs] [--libs-strictes] [--format text|json] [--cache-dir <dossier>] [--verbose] [fichiers…]
 
 Options :
   --fork <chemin>          Dossier ou jar de sources du fork GWT (obligatoire)
@@ -21,6 +21,8 @@ Options :
   --project <dossier>      Dossier du projet à vérifier (défaut : `.`, le dossier courant)
   --gwt-version <version>  Version de GWT du fork, d'où le niveau Java accepté, par exemple `2.8.2` (sans défaut : détecté dans le fork par `SourceLevel` si possible)
   --module <nom>           Module de départ à la place de ceux qui déclarent un `<entry-point>` (répétable, sans défaut)
+  --verifier-libs          Vérifie aussi le code client des `--lib` atteint depuis les modules d'entrée (diagnostics en avertissement ; sans effet si des fichiers sont donnés)
+  --libs-strictes          Avec `--verifier-libs`, les diagnostics des bibliothèques sont des erreurs au lieu d'avertissements (sans effet seul)
   --format <format>        Format du rapport : `text` (défaut) ou `json`
   --cache-dir <dossier>    Dossier du cache de l'index (défaut : `$XDG_CACHE_HOME/gwt-fork-linter/`, sinon `~/.cache/gwt-fork-linter/`)
   --verbose                Affiche des détails sur la progression
@@ -91,6 +93,12 @@ pub struct Cli {
     /// Module de départ (répétable)
     #[arg(long)]
     pub module: Vec<String>,
+    /// Vérifie aussi le code client des bibliothèques
+    #[arg(long)]
+    pub verifier_libs: bool,
+    /// Diagnostics des bibliothèques en erreur
+    #[arg(long)]
+    pub libs_strictes: bool,
     /// Format du rapport
     #[arg(long, value_enum, default_value = "text")]
     pub format: Format,
