@@ -54,6 +54,7 @@ Règles :
     syntaxe-invalide         erreur de syntaxe (la première de chaque fichier)
     type-indisponible        type absent du fork et des --lib
     type-non-client          type connu mais hors des chemins client des modules GWT
+    dependance-non-client    type client dont un type référencé, de proche en proche, est hors des chemins client
     methode-absente          méthode absente du type
     champ-absent             champ absent du type
     arite-methode            aucune méthode du type n'accepte ce nombre d'arguments

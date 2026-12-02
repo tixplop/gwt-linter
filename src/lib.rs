@@ -2,6 +2,7 @@
 
 pub mod cache;
 pub mod declarations;
+pub mod dependances;
 pub mod gwtxml;
 pub mod index;
 pub mod niveau;

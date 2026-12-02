@@ -24,6 +24,7 @@ impl Niveau {
 pub enum Regle {
     TypeIndisponible,
     TypeNonClient,
+    DependanceNonClient,
     MethodeAbsente,
     ChampAbsent,
     AriteMethode,
@@ -42,9 +43,10 @@ pub enum Regle {
 }
 
 impl Regle {
-    pub const TOUTES: [Regle; 17] = [
+    pub const TOUTES: [Regle; 18] = [
         Regle::TypeIndisponible,
         Regle::TypeNonClient,
+        Regle::DependanceNonClient,
         Regle::MethodeAbsente,
         Regle::ChampAbsent,
         Regle::AriteMethode,
@@ -66,6 +68,7 @@ impl Regle {
         match self {
             Regle::TypeIndisponible => "type-indisponible",
             Regle::TypeNonClient => "type-non-client",
+            Regle::DependanceNonClient => "dependance-non-client",
             Regle::MethodeAbsente => "methode-absente",
             Regle::ChampAbsent => "champ-absent",
             Regle::AriteMethode => "arite-methode",
@@ -273,6 +276,7 @@ mod tests {
         let attendu = [
             ("type-indisponible", Niveau::Erreur),
             ("type-non-client", Niveau::Erreur),
+            ("dependance-non-client", Niveau::Erreur),
             ("methode-absente", Niveau::Erreur),
             ("champ-absent", Niveau::Erreur),
             ("arite-methode", Niveau::Erreur),

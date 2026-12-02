@@ -134,6 +134,7 @@ mod tests {
             arbre: &arbre,
             index: &index,
             niveau_java: niveau,
+            dependances: None,
         };
         let mut sortie: Vec<_> = verifier(&ctx)
             .into_iter()

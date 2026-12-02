@@ -1,7 +1,9 @@
-//! Règles `type-indisponible` et `type-non-client`.
+//! Règles `type-indisponible`, `type-non-client` et `dependance-non-client`.
 
-use super::parcourir;
 use super::portee::{Portee, Resolution};
+use super::{est_type, parcourir, texte};
+use crate::declarations::qualifier;
+use crate::index::Type;
 use crate::projet::ContexteFichier;
 use crate::rapport::{Diagnostic, Regle};
 use std::collections::HashSet;
@@ -12,6 +14,33 @@ struct Etat<'c, 'a> {
     diagnostics: Vec<Diagnostic>,
     /// Premiers segments des noms vérifiés hors parties sautées.
     utilises: HashSet<String>,
+    /// Types déclarés dans le fichier, calculés à la première référence suivie.
+    fichier: Option<Fichier>,
+}
+
+/// Types déclarés dans le fichier.
+#[derive(Default)]
+struct Fichier {
+    /// Types de premier niveau : octet de début et de fin, nom qualifié.
+    niveaux: Vec<(usize, usize, String)>,
+    /// Noms qualifiés de tous les types déclarés, imbriqués compris.
+    declares: HashSet<String>,
+}
+
+fn nom_du_type(n: Node, src: &str) -> String {
+    n.child_by_field_name("name")
+        .map_or(String::new(), |c| texte(c, src).to_string())
+}
+
+fn declares(n: Node, src: &str, q: &str, sortie: &mut HashSet<String>) {
+    sortie.insert(q.to_string());
+    for c in n.named_children(&mut n.walk()) {
+        if est_type(c.kind()) {
+            declares(c, src, &qualifier(q, &nom_du_type(c, src)), sortie);
+        } else {
+            declares(c, src, q, sortie);
+        }
+    }
 }
 
 impl Etat<'_, '_> {
@@ -42,12 +71,50 @@ impl Etat<'_, '_> {
                 Regle::TypeIndisponible,
                 format!("type indisponible côté client : {ecrit}"),
             ),
-            Resolution::Type(t) if !t.client => self.signaler(
+            Resolution::Type(t) => self.type_trouve(t, debut, &p.paquet),
+            _ => {}
+        }
+    }
+
+    /// Type connu référencé à l'octet `debut` : `type-non-client` hors chemin client, sinon
+    /// `dependance-non-client` si une chaîne de types du projet ou d'une bibliothèque y mène.
+    fn type_trouve(&mut self, t: &Type, debut: usize, paquet: &str) {
+        if !t.client {
+            self.signaler(
                 debut,
                 Regle::TypeNonClient,
                 format!("type non client : {}", t.nom),
-            ),
-            _ => {}
+            );
+            return;
+        }
+        let Some(dep) = self.ctx.dependances else {
+            return;
+        };
+        let fichier = self.fichier.get_or_insert_with(|| {
+            let mut f = Fichier::default();
+            let racine = self.ctx.arbre.root_node();
+            for n in racine.named_children(&mut racine.walk()) {
+                if est_type(n.kind()) {
+                    let q = qualifier(paquet, &nom_du_type(n, self.ctx.texte));
+                    f.niveaux.push((n.start_byte(), n.end_byte(), q.clone()));
+                    declares(n, self.ctx.texte, &q, &mut f.declares);
+                }
+            }
+            f
+        });
+        if fichier.declares.contains(&t.nom) {
+            return;
+        }
+        if let Some(chaine) = dep.chaine(&t.nom) {
+            // Type de premier niveau qui contient la référence ; un import : le premier du fichier.
+            let racine = fichier
+                .niveaux
+                .iter()
+                .find(|(d, f, _)| (*d..*f).contains(&debut))
+                .or(fichier.niveaux.first())
+                .map_or("", |n| n.2.as_str());
+            let message = format!("dépendance non client : {racine} → {}", chaine.join(" → "));
+            self.signaler(debut, Regle::DependanceNonClient, message);
         }
     }
 
@@ -102,6 +169,7 @@ pub fn verifier(ctx: &ContexteFichier) -> Vec<Diagnostic> {
         ctx,
         diagnostics: Vec::new(),
         utilises: HashSet::new(),
+        fichier: None,
     };
     let fin = parcourir(ctx, &mut |n, p| match n.kind() {
         "type_identifier" | "scoped_type_identifier" => {
@@ -141,11 +209,7 @@ pub fn verifier(ctx: &ContexteFichier) -> Vec<Diagnostic> {
                 Regle::TypeIndisponible,
                 format!("type indisponible côté client : {q}"),
             ),
-            Resolution::Type(t) if !t.client => etat.signaler(
-                *debut,
-                Regle::TypeNonClient,
-                format!("type non client : {}", t.nom),
-            ),
+            Resolution::Type(t) => etat.type_trouve(t, *debut, &fin.portee.paquet),
             _ => {}
         }
     }
@@ -192,12 +256,14 @@ pub(super) mod tests {
             .set_language(&tree_sitter_java::LANGUAGE.into())
             .unwrap();
         let arbre = parser.parse(texte, None).unwrap();
+        let dependances = crate::dependances::Dependances::calculer(&index);
         let ctx = ContexteFichier {
             chemin: "A.java",
             texte,
             arbre: &arbre,
             index: &index,
             niveau_java: None,
+            dependances: Some(&dependances),
         };
         let mut sortie: Vec<_> = verification(&ctx)
             .into_iter()
@@ -433,5 +499,122 @@ class A {
 class A { @GwtIncompatible Method f() { return null; } Method g; }",
         );
         assert_eq!(lignes(&d), [2], "{d:?}");
+    }
+
+    /// Mini fork plus un projet : `com.acme.client.B` (client) utilise `com.acme.server.Dao`
+    /// (hors chemin client) .
+    fn avec_projet() -> Index {
+        let contenu = Contenu {
+            fichiers: vec![
+                Fichier {
+                    chemin: "com/acme/App.gwt.xml".into(),
+                    texte: "<module><source path=\"client\"/></module>".into(),
+                },
+                Fichier {
+                    chemin: "com/acme/client/B.java".into(),
+                    texte: "package com.acme.client;
+public class B { com.acme.server.Dao d; }"
+                        .into(),
+                },
+                Fichier {
+                    chemin: "com/acme/server/Dao.java".into(),
+                    texte: "package com.acme.server;\npublic class Dao {}".into(),
+                },
+            ],
+            illisibles: vec![],
+        };
+        let mut index = mini();
+        let projet = Index::construire_complet(&contenu, Origine::Projet, &index).unwrap();
+        index.fusionner(projet.index);
+        index
+    }
+
+    const CHAINE: &str =
+        "dépendance non client : com.acme.client.A → com.acme.client.B → com.acme.server.Dao";
+
+    #[test]
+    fn REQ025_AC1_AC7_une_erreur_par_reference_aux_positions_de_type_non_client() {
+        // Type importé : signalé une fois, à l'import.
+        let d = verifier_dans(
+            verifier,
+            avec_projet(),
+            "package com.acme.client;\nimport com.acme.client.B;\nclass A { B x; B y; }",
+        );
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!((d[0].0, d[0].1, d[0].2), (2, 8, Regle::DependanceNonClient));
+        assert_eq!(d[0].3, CHAINE);
+        // Sans import : à chaque utilisation (type, `new`, qualificatif statique).
+        let d = verifier_dans(
+            verifier,
+            avec_projet(),
+            "package com.acme.client;\nclass A {\n  B x;\n  Object o = new B();\n  void f() { B.g(); }\n}",
+        );
+        let l: Vec<_> = d.iter().map(|x| (x.0, x.2)).collect();
+        assert_eq!(
+            l,
+            [
+                (3, Regle::DependanceNonClient),
+                (4, Regle::DependanceNonClient),
+                (5, Regle::DependanceNonClient)
+            ],
+            "{d:?}"
+        );
+        assert!(d.iter().all(|x| x.3 == CHAINE));
+    }
+
+    #[test]
+    fn REQ025_AC6_pas_de_doublon_avec_type_non_client() {
+        let d = verifier_dans(
+            verifier,
+            avec_projet(),
+            "package com.acme.client;\nclass A { com.acme.server.Dao d; }",
+        );
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!(d[0].2, Regle::TypeNonClient);
+    }
+
+    #[test]
+    fn REQ025_AC6_un_type_du_fork_ne_donne_jamais_dependance_non_client() {
+        // `Widget` est un type client du fork ; même s'il référençait un type non client.
+        let mut index = avec_projet();
+        index
+            .types
+            .get_mut("com.google.gwt.user.client.Widget")
+            .unwrap()
+            .references = vec!["com.acme.server.Dao".into()];
+        let d = verifier_dans(
+            verifier,
+            index,
+            "package com.acme.client;\nimport com.google.gwt.user.client.Widget;\nclass A { Widget w; }",
+        );
+        assert!(d.is_empty(), "{d:?}");
+    }
+
+    #[test]
+    fn REQ025_AC6_les_types_du_fichier_lui_meme_ne_sont_pas_signales() {
+        let d = verifier_dans(
+            verifier,
+            avec_projet(),
+            "package com.acme.client;\nclass A {\n  static A instance;\n  B b;\n  Inner i;\n  static class Inner { A a; Inner2 j; }\n  static class Inner2 {}\n}\nclass Autre { A a; Autre z; A.Inner i; }",
+        );
+        let l: Vec<_> = d.iter().map(|x| (x.0, x.2)).collect();
+        assert_eq!(l, [(4, Regle::DependanceNonClient)], "{d:?}");
+    }
+
+    #[test]
+    fn REQ025_AC7_le_premier_nom_est_le_type_de_premier_niveau_de_la_reference() {
+        let d = verifier_dans(
+            verifier,
+            avec_projet(),
+            "package com.acme.client;\nimport com.acme.client.B;\nclass A {}\nclass Second { Object o = new com.acme.client.B(); }",
+        );
+        assert_eq!(d.len(), 2, "{d:?}");
+        // Import : premier type du fichier ; utilisation : type qui la contient.
+        assert_eq!(d[0].3, CHAINE);
+        assert!(
+            d[1].3
+                .starts_with("dépendance non client : com.acme.client.Second → "),
+            "{d:?}"
+        );
     }
 }

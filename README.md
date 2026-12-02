@@ -140,6 +140,7 @@ Erreurs :
 - `syntaxe-invalide` : erreur de syntaxe (la première de chaque fichier ; le reste du fichier est vérifié) ; code retour 1.
 - `type-indisponible` : type absent du fork et des `--lib`.
 - `type-non-client` : type connu mais hors des chemins client des modules GWT.
+- `dependance-non-client` : type client du projet ou d'une `--lib` dont le fichier référence un type hors des chemins client, directement ou de proche en proche (chaîne la plus courte, puis ordre alphabétique) ; signalée sur la référence au premier type de la chaîne. Les références d'un type du fork ne sont pas suivies, et les fichiers des bibliothèques vérifiés par `--verifier-libs` ne déclenchent pas cette règle. Exemple : `com/acme/client/A.java:3:8: erreur [dependance-non-client] dépendance non client : com.acme.client.A → com.acme.client.B → com.acme.server.Dao`.
 - `methode-absente` : méthode absente du type.
 - `champ-absent` : champ absent du type.
 - `arite-methode` : aucune méthode du type n'accepte ce nombre d'arguments.

@@ -1,5 +1,6 @@
 //! Analyse d'un projet : fichiers clients, vérifications, avertissements.
 
+use crate::dependances::Dependances;
 use crate::gwtxml::{Module, atteints, couvre, cycle, deduire_paquet, est_client};
 use crate::index::{Index, Origine};
 use crate::rapport::{Diagnostic, Niveau, Rapport, Regle};
@@ -18,6 +19,8 @@ pub struct ContexteFichier<'a> {
     pub index: &'a Index,
     /// Niveau Java accepté par le fork, s'il est connu.
     pub niveau_java: Option<u32>,
+    /// Chaînes vers un type non client ; `None` : la règle `dependance-non-client` est inactive.
+    pub dependances: Option<&'a Dependances>,
 }
 
 impl ContexteFichier<'_> {
@@ -80,6 +83,7 @@ fn analyser_fichier(
     texte: &str,
     index: &Index,
     niveau_java: Option<u32>,
+    dependances: Option<&Dependances>,
 ) -> Vec<Diagnostic> {
     let mut parser = Parser::new();
     parser
@@ -106,6 +110,7 @@ fn analyser_fichier(
         arbre: &arbre,
         index,
         niveau_java,
+        dependances,
     };
     for v in VERIFICATIONS {
         diagnostics.extend(v(&ctx));
@@ -190,6 +195,7 @@ fn analyser_libs(
                     &f.texte,
                     index,
                     niveau_java,
+                    None,
                 )
             })
             .collect();
@@ -297,6 +303,7 @@ pub fn analyser(
         }
     }
 
+    let dependances = Dependances::calculer(&index);
     let clients = fichiers_clients(&construit.fichiers_modules, a_plat, &atteints);
     let a_analyser: Vec<_> = contenu
         .fichiers
@@ -306,7 +313,7 @@ pub fn analyser(
     let index = &index;
     let analyses: Vec<Vec<Diagnostic>> = a_analyser
         .par_iter()
-        .map(|f| analyser_fichier(&f.chemin, &f.texte, index, niveau_java))
+        .map(|f| analyser_fichier(&f.chemin, &f.texte, index, niveau_java, Some(&dependances)))
         .collect();
     diagnostics.extend(analyses.into_iter().flatten());
     if let Some(verif) = verif_libs.filter(|_| limite.is_none()) {
@@ -415,10 +422,10 @@ mod tests {
     #[test]
     fn REQ015_AC1_premiere_erreur_de_syntaxe() {
         let texte = "class A {\n  int x = ;\n}\n";
-        let d = analyser_fichier("A.java", texte, &Index::default(), None);
+        let d = analyser_fichier("A.java", texte, &Index::default(), None, None);
         assert_eq!(d.len(), 1);
         assert_eq!((d[0].ligne, d[0].regle), (2, Regle::SyntaxeInvalide));
         assert_eq!(d[0].message, "erreur de syntaxe");
-        assert!(analyser_fichier("A.java", "class A {}", &Index::default(), None).is_empty());
+        assert!(analyser_fichier("A.java", "class A {}", &Index::default(), None, None).is_empty());
     }
 }
